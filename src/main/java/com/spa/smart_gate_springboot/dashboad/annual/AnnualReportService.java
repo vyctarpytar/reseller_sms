@@ -6,7 +6,6 @@ import com.spa.smart_gate_springboot.account_setup.account.Account;
 import com.spa.smart_gate_springboot.account_setup.account.AccountRepository;
 import com.spa.smart_gate_springboot.account_setup.reseller.Reseller;
 import com.spa.smart_gate_springboot.account_setup.reseller.ResellerRepo;
-import jakarta.annotation.PostConstruct;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import lombok.RequiredArgsConstructor;
@@ -43,10 +42,15 @@ public class AnnualReportService {
     private final EntityManager entityManager;
 
     /**
-     * Scheduled method to generate quarterly reports every hour
+     * Scheduled method to generate quarterly reports every hour.
+     * <p>
+     * Not {@code @PostConstruct}: that ran the whole report — a scan of every account's quarter in
+     * {@code message_queue_arc} — on the main thread before Tomcat could bind, ~35s of a ~120s boot, and
+     * pushed startup past the deploy's health-check window. It also ran a second time straight after, as
+     * the first {@code fixedRate} tick. Now it only runs on the scheduler, 5 minutes after boot (so a
+     * restart isn't competing with it) and hourly after that.
      */
-    @Scheduled(fixedRate = 3600000) // Run every hour (3600000 ms)
-    @PostConstruct
+    @Scheduled(initialDelay = 300000, fixedRate = 3600000)
     @Transactional
     public void generateQuarterlyReportsScheduled() {
         log.info("Starting scheduled quarterly report generation at: {}", AppTime.now());

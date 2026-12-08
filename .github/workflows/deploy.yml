@@ -128,7 +128,9 @@ jobs:
             # failure (an unresolved ${...} placeholder, a wrong password) kills the JVM seconds
             # later and the deploy would still look green. Wait for Tomcat to bind 8443 -- that only
             # happens once the Spring context is up, which means the datasource actually connected.
-            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+            # Up to 180s: a healthy boot took ~85s in Oct and ~110s by Dec 2026 (it grows with the
+            # data), and 90s started failing green deploys.
+            for _ in $(seq 1 36); do
               sleep 5
               if ss -ltn 2>/dev/null | grep -q ':8443 '; then break; fi
             done
