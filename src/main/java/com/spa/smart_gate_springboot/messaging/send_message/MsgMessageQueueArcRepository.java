@@ -232,9 +232,9 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                 UPDATE msg.message_queue_arc a
                 SET msg_code = v.code,
                     msg_status = 'PENDING_PROCESSING',
-                    msg_retry_count = coalesce(a.msg_retry_count, 0) + 1,
-                    msg_sent_retried = (coalesce(a.msg_retry_count, 0) + 1 >= :maxAttempts),
-                    msg_next_retry_at = cast(:now as timestamp) + CASE coalesce(a.msg_retry_count, 0) + 1
+                    msg_send_attempts = coalesce(a.msg_send_attempts, 0) + 1,
+                    msg_sent_retried = (coalesce(a.msg_send_attempts, 0) + 1 >= :maxAttempts),
+                    msg_next_retry_at = cast(:now as timestamp) + CASE coalesce(a.msg_send_attempts, 0) + 1
                             WHEN 1 THEN interval '1 minute'
                             WHEN 2 THEN interval '5 minutes'
                             WHEN 3 THEN interval '15 minutes'

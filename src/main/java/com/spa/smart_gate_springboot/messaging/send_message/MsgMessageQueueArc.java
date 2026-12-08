@@ -83,6 +83,11 @@ public class MsgMessageQueueArc {
     private Boolean msgSentRetried = Boolean.FALSE;
     /** Earliest time the retry cron may try this row again (backoff); null = as soon as it fails. */
     private LocalDateTime msgNextRetryAt;
+    /**
+     * Carrier re-send attempts made by the retry cron. Its own column: msg_retry_count is the CLIENT
+     * CALLBACK attempt counter (ClientDeliveryResponses), and sharing it would eat the callback budget.
+     */
+    private Integer msgSendAttempts;
 
     private String msgAccName;
     private String msgSenderIdName;
