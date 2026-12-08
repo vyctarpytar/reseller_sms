@@ -196,15 +196,67 @@ public class ApiKeyService {
         }
     }
 
+    /** The fields a send needs from a key — immutable, so one instance is safely shared by every thread. */
+    public record ValidKey(UUID apiAccId, UUID apiResellerId) {
+        public UUID getApiAccId() {
+            return apiAccId;
+        }
+    }
+
+    /**
+     * Valid keys, so a bulk request (and every API send) doesn't run a key query per number. Short TTL so
+     * a revocation done anywhere takes effect within seconds; this node also evicts at once on delete.
+     * Unknown/inactive keys are not cached, so a newly created key works immediately.
+     */
+    private final com.github.benmanes.caffeine.cache.Cache<String, ValidKey> validKeys =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .expireAfterWrite(java.time.Duration.ofSeconds(30)).maximumSize(10_000).build();
+
+    /**
+     * Resolve an API key for a send. The validating interceptor was commented out, so any key row —
+     * however disabled — could send. Now an inactive key is refused (401 via ApiKeyRejectedException).
+     *
+     * <p>Expiry is NOT enforced: every key is created with a 1-year expiry (ApiKey.onCreate) and there is
+     * no renewal flow, so 14 of 31 prod keys are past it — one still sending daily. Refusing them would cut
+     * off paying clients; an expired key is logged instead. Enforce it once renewal exists.
+     */
+    public ValidKey resolveKey(String apiKeyStr) {
+        if (apiKeyStr == null || apiKeyStr.isBlank()) throw new ApiKeyRejectedException("API key missing");
+        ValidKey cached = validKeys.getIfPresent(apiKeyStr);
+        if (cached != null) return cached;
+
+        ApiKey key = apiKeyRepository.findByApiKey(apiKeyStr)
+                .orElseThrow(() -> new ApiKeyRejectedException("Invalid API key"));
+        if (!Boolean.TRUE.equals(key.getActive())) {
+            throw new ApiKeyRejectedException("API key is disabled");
+        }
+        if (key.getExpirationDate() != null && key.getExpirationDate().before(AppTime.nowDate())) {
+            log.warn("[API] key for account {} expired on {} — still accepted (expiry not enforced)",
+                    key.getApiAccId(), key.getExpirationDate());
+        }
+        ValidKey valid = new ValidKey(key.getApiAccId(), key.getApiResellerId());
+        validKeys.put(apiKeyStr, valid);
+        return valid;
+    }
+
+    /** Thrown for a missing, unknown or disabled key; mapped to HTTP 401. */
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.UNAUTHORIZED)
+    public static class ApiKeyRejectedException extends RuntimeException {
+        public ApiKeyRejectedException(String message) {
+            super(message);
+        }
+    }
+
     /** Revoke the account's API key (the row is deleted, so the key stops authenticating at once). */
     public int deleteApiKeyForAccount(UUID accId) {
+        validKeys.invalidateAll();
         int deleted = apiKeyRepository.deleteByAccountId(accId);
         if (deleted > 0) log.info("Deleted API key of deleted account {}", accId);
         return deleted;
     }
 
     public Map<String, Object> sendMessage(MsgApiDto msgApiDto, String apiKeyStr) {
-        ApiKey apikey = apiKeyRepository.findByApiKey(apiKeyStr).orElseThrow(() -> new RuntimeException("Key Not Found"));
+        ValidKey apikey = resolveKey(apiKeyStr);
 
         MsgQueue msgQueue = MsgQueue.builder().msgAccId(apikey.getApiAccId()).msgStatus("PENDING_PROCESSING").msgExternalId(msgApiDto.getMsgExternalId()).msgSenderId(msgApiDto.getMsgSenderId()).msgMessage(msgApiDto.getMsgMessage()).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(msgApiDto.getMsgMobileNo()).msgCallbackUrl(msgApiDto.getCallbackUrl()).msgCreatedBy(null)// dont set thid
                 .msgCreatedByEmail("API_USER").build();

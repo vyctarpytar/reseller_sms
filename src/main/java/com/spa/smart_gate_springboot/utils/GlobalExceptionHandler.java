@@ -32,6 +32,16 @@ public class GlobalExceptionHandler {
 
 
 
+    /** Missing, unknown or disabled API key on the public SMS API: 401, not a 500 "backend error". */
+    @ExceptionHandler(com.spa.smart_gate_springboot.messaging.send_message.api.ApiKeyService.ApiKeyRejectedException.class)
+    public ResponseEntity<StandardJsonResponse> handleApiKeyRejected(RuntimeException ex) {
+        StandardJsonResponse response = new StandardJsonResponse();
+        response.setSuccess(false);
+        response.setMessage("message", ex.getMessage(), response);
+        response.setStatus(HttpStatus.UNAUTHORIZED.value());
+        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<StandardJsonResponse> handleResourceNotFound(ResourceNotFoundException ex) {
         StandardJsonResponse response = new StandardJsonResponse();
