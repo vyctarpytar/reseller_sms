@@ -74,7 +74,7 @@ public class ReportService {
         if (msgDateFrom != null) msgDate = null;
 
         filterDto.setSortColumn("msg_created_date");
-        Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit(), Sort.by(filterDto.getSortColumn()).descending());
+        Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit()) /* order is in the query */;
         Page<Object[]> results = arcRepo.getDailySmsSummary(msgAccId, msgDate, msgDateFrom, msgDateTo, msgSaleId, msgResellerId, pageable);
 
         List<DailyMessageSumDto> statusSummaryDtos = results.getContent().stream().map(result -> DailyMessageSumDto.builder().createdDate((Date) result[0]).noOfMessages((Integer) result[1]).credit((BigDecimal) result[2]).build()).toList();
@@ -98,7 +98,7 @@ public class ReportService {
         if (msgDateFrom != null) msgDate = null;
 
         filterDto.setSortColumn("msg_status");
-        Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit(), Sort.by(filterDto.getSortColumn()).descending());
+        Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit()) /* order is in the query */;
 
         Page<Object[]> results = arcRepo.getStatusSmsSummary(msgAccId, msgDate, msgDateFrom, msgDateTo, msgSaleId, msgResellerId, pageable);
         List<StatusSummaryDto> statusSummaryDtos = results.getContent().stream().map(result -> StatusSummaryDto.builder().msgStatus((String) result[0]).noOfMessages((Integer) result[1]).credit((BigDecimal) result[2]).build()).toList();
@@ -125,7 +125,7 @@ public class ReportService {
             if (msgDateFrom != null) msgDate = null;
 
             filterDto.setSortColumn("msg_created_date");
-            Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit(), Sort.by(filterDto.getSortColumn()).descending());
+            Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit()) /* order is in the query */;
             Page<Object[]> results = arcRepo.getDailySmsSummary(msgAccId, msgDate, msgDateFrom, msgDateTo, msgSaleId, msgResellerId, pageable);
 
             // Create header row and style it
@@ -188,7 +188,7 @@ public class ReportService {
             if (msgDateFrom != null) msgDate = null;
 
             filterDto.setSortColumn("msg_status");
-            Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit(), Sort.by(filterDto.getSortColumn()).descending());
+            Pageable pageable = PageRequest.of(filterDto.getStart(), filterDto.getLimit()) /* order is in the query */;
             Page<Object[]> results = arcRepo.getStatusSmsSummary(msgAccId, msgDate, msgDateFrom, msgDateTo, msgSaleId, msgResellerId, pageable);
 
             // Create header row and style it
