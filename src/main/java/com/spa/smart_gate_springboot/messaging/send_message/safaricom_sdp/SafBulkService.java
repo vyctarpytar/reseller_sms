@@ -99,9 +99,8 @@ public class SafBulkService {
      * switch go one by one through {@link #sendArcSms}. Keep in step with its branch order.
      */
     /**
-     * Most recipients per Safaricom request. 1 (one SMS per request) until Safaricom confirms in writing
-     * that a multi-item dataSet is accepted, its maximum size, and how a partial failure is reported —
-     * see PERFORMANCE_TUNING.md. Raise it then; nothing else changes.
+     * Most recipients per Safaricom DSDP request (prod: 50, proven). Defaults to 1 so an environment
+     * without the property sends one SMS per request.
      */
     @Value("${safaricom.max-dataset-size:1}")
     private int maxDataSetSize;
