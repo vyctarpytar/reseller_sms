@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import com.spa.smart_gate_springboot.MQRes.MQConfig;
 import com.spa.smart_gate_springboot.utils.GlobalUtils;
+import com.spa.smart_gate_springboot.utils.SmsPages;
 import com.spa.smart_gate_springboot.utils.UniqueCodeGenerator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -164,29 +165,9 @@ public class MQReceiverSynq {
         return _sms_price == null ? new BigDecimal("1.50") : _sms_price;
     }
 
-    private String getPrsp(MsgQueue msgQueue) {
-        // return this.messageService.getMessagePRSP(msgQueue.getMsgAccId(), msgQueue.getMsgSubMobileNo(), msgQueue.getId());
-        return "WEISER";
-    }
-
-
+    /** Billable pages — the single shared rule (SmsPages), so billing matches every other path. */
     private int getNoOfMessage(MsgQueue msgQueue) {
-        String PRSP = getPrsp(msgQueue);
-        if (PRSP == null) {
-            PRSP = "WEISER";
-        }
-
-
-        int MSG_LENGTH = msgQueue.getMsgMessage().length();
-
-        int NO_OF_MSG = 1;
-        int no_of_characters_per_message = 160;
-        if (PRSP.equalsIgnoreCase("INFOBIP")) {
-            no_of_characters_per_message = 150;
-        }
-        return (int) Math.ceil((double) MSG_LENGTH / no_of_characters_per_message);
-
-
+        return SmsPages.of(msgQueue.getMsgMessage());
     }
 
 }

@@ -36,7 +36,7 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
 
     @Query(value = """
             SELECT CAST(msg_created_date AS DATE),
-                     cast(SUM(CEILING(CAST(LENGTH(msg_message) AS NUMERIC) / 160)) as int),
+                     cast(SUM(coalesce(msg_page, CEILING(CAST(LENGTH(msg_message) AS NUMERIC) / 150))) as int),
                   cast( SUM(msg_cost_id) as numeric)
             FROM msg.message_queue_arc
             WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
@@ -70,7 +70,7 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
 
     @Query(value = """
             SELECT msg_status,
-                   cast(SUM(CEILING(CAST(LENGTH(msg_message) AS NUMERIC) / 160)) as int),
+                   cast(SUM(coalesce(msg_page, CEILING(CAST(LENGTH(msg_message) AS NUMERIC) / 150))) as int),
                   cast( SUM(msg_cost_id) as numeric)
             FROM msg.message_queue_arc
             WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )

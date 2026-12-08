@@ -133,7 +133,7 @@ const ScheduledNotificationModal = ({
   );
 
   const charCount = message?.length || 0;
-  const segments = Math.max(1, Math.ceil(charCount / 160));
+  const segments = Math.max(1, Math.ceil(charCount / 150));
 
   const handleCancel = () => setIsModalOpen(false);
 

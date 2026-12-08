@@ -1,5 +1,7 @@
 package com.spa.smart_gate_springboot.messaging.send_message;
 
+import com.spa.smart_gate_springboot.utils.SmsPages;
+
 import com.spa.smart_gate_springboot.account_setup.account.Account;
 import com.spa.smart_gate_springboot.account_setup.account.AccountRepository;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.SafaricomRestAuthService;
@@ -56,7 +58,6 @@ public class SystemSmsService {
 
     /** Fallback per-SMS price (KES) when the system account has no rate configured. */
     private static final BigDecimal DEFAULT_SMS_PRICE = new BigDecimal("1.50");
-    private static final int CHARS_PER_SMS = 160;
 
     // v1 (legacy SDP)
     private final SafAuthService safAuthService;
@@ -121,7 +122,7 @@ public class SystemSmsService {
                     .orElse(DEFAULT_SMS_PRICE);
             if (price == null) price = DEFAULT_SMS_PRICE;
 
-            int pages = (int) Math.ceil((double) message.length() / CHARS_PER_SMS);
+            int pages = SmsPages.of(message);
             if (pages < 1) pages = 1;
             BigDecimal cost = price.multiply(BigDecimal.valueOf(pages));
 

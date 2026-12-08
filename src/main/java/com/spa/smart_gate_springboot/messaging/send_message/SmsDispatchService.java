@@ -1,5 +1,7 @@
 package com.spa.smart_gate_springboot.messaging.send_message;
 
+import com.spa.smart_gate_springboot.utils.SmsPages;
+
 import com.spa.smart_gate_springboot.account_setup.account.AccountService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_sdp.SafBulkService;
 import com.spa.smart_gate_springboot.utils.UniqueCodeGenerator;
@@ -220,7 +222,7 @@ public class SmsDispatchService {
 
     /**
      * Some paths park PENDING_CREDIT arcs without a cost (QueueMsgService's web single sends). Price them
-     * now, the same way the first send would (MQReceiverSynq: pages of 160 chars × the account's SMS
+     * now, the same way the first send would (MQReceiverSynq: SmsPages — pages of 150 chars × the account's SMS
      * price, 1.50 when unset); the debit transaction then saves cost and pages onto the arc. Without this
      * the arc was skipped on every top-up — never billed, never sent — and a batch of them at the head of
      * the queue stopped the resend for everything behind it. False only if the arc can't be priced.
@@ -232,7 +234,7 @@ public class SmsDispatchService {
                 log.error("[SMS] PENDING_CREDIT arc {} has no cost and no message — skipping resend", arc.getMsgId());
                 return false;
             }
-            int pages = Math.max(1, (int) Math.ceil(text.length() / 160.0));
+            int pages = SmsPages.of(text);
             BigDecimal price = metadataCache.account(arc.getMsgAccId()).smsPrice();
             if (price == null) price = new BigDecimal("1.50");
             arc.setMsgPage(pages);

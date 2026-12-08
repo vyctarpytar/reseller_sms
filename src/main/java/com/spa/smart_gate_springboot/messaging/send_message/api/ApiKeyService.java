@@ -1,5 +1,7 @@
 package com.spa.smart_gate_springboot.messaging.send_message.api;
 
+import com.spa.smart_gate_springboot.utils.SmsPages;
+
 import com.spa.smart_gate_springboot.utils.AppTime;
 
 import com.spa.smart_gate_springboot.MQRes.MQConfig;
@@ -252,7 +254,7 @@ public class ApiKeyService {
             // formula as MQReceiverSynq). The resend-on-top-up flow debits this stored cost in place
             // (SmsDispatchService.debitAndResend); without it the arc would carry a null cost and the
             // later debit would fail. (The funded path below lets the receiver compute the cost instead.)
-            int pages = (int) Math.ceil((double) msgQueue.getMsgMessage().length() / 160);
+            int pages = SmsPages.of(msgQueue.getMsgMessage());
             BigDecimal price = acc.getAccSmsPrice() == null ? new BigDecimal("1.50") : acc.getAccSmsPrice();
             arcQueue.setMsgPage(pages);
             arcQueue.setMsgCostId(price.multiply(BigDecimal.valueOf(pages)));

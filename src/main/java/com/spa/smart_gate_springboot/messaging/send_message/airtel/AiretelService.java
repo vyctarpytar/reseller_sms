@@ -1,5 +1,7 @@
 package com.spa.smart_gate_springboot.messaging.send_message.airtel;
 
+import com.spa.smart_gate_springboot.utils.SmsPages;
+
 import com.spa.smart_gate_springboot.utils.AppTime;
 
 import com.spa.smart_gate_springboot.account_setup.account.Account;
@@ -332,10 +334,7 @@ public class AiretelService {
     }
 
     private int getNoOfMessage(MsgMessageQueueArc msgQueue) {
-        int MSG_LENGTH = msgQueue.getMsgMessage().length();
-
-        int no_of_characters_per_message = 160;
-        return (int) Math.ceil((double) MSG_LENGTH / no_of_characters_per_message);
+        return SmsPages.of(msgQueue.getMsgMessage());
 
     }
 
