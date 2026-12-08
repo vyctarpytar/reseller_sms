@@ -82,7 +82,14 @@ public class Account {
     private Integer accToDiableTimer;
 
 
-    @OneToMany
+    /**
+     * Serialised to the portal (the sender-ID screens read it off every account). Loaded with the account,
+     * in batches, because spring.jpa.open-in-view is off: a lazy collection would fail to serialise once
+     * the repository call's session has closed. @BatchSize keeps a page of N accounts to ONE extra query,
+     * where the old open-in-view lazy load ran one per account.
+     */
+    @OneToMany(fetch = FetchType.EAGER)
+    @org.hibernate.annotations.BatchSize(size = 100)
     @JoinColumn(name = "sh_acc_id", referencedColumnName = "acc_id", insertable = false, updatable = false)
     private List<MsgShortcodeSetup> senderId;
 
