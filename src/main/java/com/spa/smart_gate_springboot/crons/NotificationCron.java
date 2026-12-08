@@ -13,7 +13,7 @@ public class NotificationCron {
 
     private final ScheduledNotificationService scheduledNotificationService;
 
-    @Scheduled(fixedDelayString = "${notifications.scheduler.interval-ms:60000}")
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedDelayString = "${notifications.scheduler.interval-ms:60000}")
     public void dispatchDueNotifications() {
         try {
             scheduledNotificationService.dispatchDue();

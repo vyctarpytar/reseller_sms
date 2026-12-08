@@ -4,7 +4,6 @@ import com.spa.smart_gate_springboot.account_setup.credit.CreditRepository;
 import com.spa.smart_gate_springboot.utils.AppTime;
 
 import com.spa.smart_gate_springboot.messaging.send_message.airtel.AiretelService;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,7 +44,8 @@ public class SchedulingConfig {
 
 
 
-    @Scheduled(fixedDelayString = "${sms.retry.interval-ms:5000}")
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}",
+               fixedDelayString = "${sms.retry.interval-ms:5000}")
     public void retryFailedMessages() {
         List<MsgMessageQueueArc> batch = arcRepository.findRetryBatch(
                 RETRYABLE_STATUSES, AppTime.today().minusDays(2).atStartOfDay(), retryBatchSize);
@@ -109,15 +109,15 @@ public class SchedulingConfig {
 
     }
 
-    @PostConstruct
-    public void resendPendingSMSForCreditsLoadedTodayOnStartup() {
-        resendPendingSMSForCreditsLoadedToday();
-    }
-
-    @Scheduled(fixedDelayString = "${sms.credit-resend.interval-ms:60000}")
+    // No @PostConstruct run: that resent the whole PENDING_CREDIT backlog one SMS at a time on the main
+    // thread, so Tomcat could not bind until it finished (a big top-up held prod's API down for 5+ min on
+    // 2026-12-08). Like every cron here it only starts once the app is up — sms.scheduling.startup-delay-ms
+    // after boot — and on the scheduler, never on the startup thread.
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}",
+               fixedDelayString = "${sms.credit-resend.interval-ms:60000}")
     public void resendPendingSMSForCreditsLoadedToday() {
         try {
-            List<UUID> accountIds = creditRepository.findAccountIdsWithCreditsLoadedToday(LocalDate.now());
+            List<UUID> accountIds = creditRepository.findAccountIdsWithCreditsLoadedToday(AppTime.today());
             if (accountIds.isEmpty())  return;
 
             log.info("Credit resend cron: processing {} account(s) with credits loaded today", accountIds.size());

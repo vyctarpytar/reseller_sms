@@ -87,7 +87,7 @@ public class ScheduleService {
         return resp;
     }
 
-    @Scheduled(fixedRate = 5000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 5000)
     public void runScheduledMessages() {
 
         LocalDateTime now = AppTime.now();

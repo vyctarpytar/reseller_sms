@@ -292,7 +292,7 @@ public class AccountService {
         return accountRepository.findAllByAccResellerId(rsId);
     }
 
-    @Scheduled(fixedRate = 10000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 10000)
     public void UpdateApiKeys() {
         List<Account> withoutKeys = accountRepository.fetchAccountsWithoutApiKeys(AcStatus.ACTIVE);
         if(!withoutKeys.isEmpty())log.info("Without keys: {}", withoutKeys.size());

@@ -34,7 +34,7 @@ public class MpesaB2cPayoutsCron {
     /** A PROCESSING payout older than this with no terminal result is given up on and marked FAILED. */
     private static final Duration STUCK_THRESHOLD = Duration.ofHours(24);
 
-    @Scheduled(fixedRate = 10_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 10_000)
     public void pollProcessingPayouts() {
         List<B2cTransaction> processing = b2cRepo.findByStatus(B2cTransactionStatus.PROCESSING);
         if (processing.isEmpty()) return;

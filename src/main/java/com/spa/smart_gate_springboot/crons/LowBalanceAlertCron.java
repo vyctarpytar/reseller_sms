@@ -61,7 +61,7 @@ public class LowBalanceAlertCron {
     private final SystemSmsService systemSmsService;
 
     /** Scan every 10 minutes; the per-account throttle keeps it to ~1 alert/3 hours. */
-    @Scheduled(fixedRate = 10 * 60_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 10 * 60_000)
     public void alertLowBalanceAccounts() {
         try {
             LocalDateTime now = AppTime.now();
@@ -81,7 +81,7 @@ public class LowBalanceAlertCron {
     }
 
     /** Same cadence and throttle as the account pass, on the reseller's allocatable units. */
-    @Scheduled(fixedRate = 10 * 60_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 10 * 60_000)
     public void alertLowBalanceResellers() {
         try {
             LocalDateTime now = AppTime.now();

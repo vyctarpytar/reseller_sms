@@ -17,7 +17,7 @@ public class InvoiceExpiryCron {
 
     private final InvoiceService invoiceService;
 
-    @Scheduled(fixedDelay = 60_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedDelay = 60_000)
     public void expireStalePending() {
         try {
             int expired = invoiceService.expireStalePending();

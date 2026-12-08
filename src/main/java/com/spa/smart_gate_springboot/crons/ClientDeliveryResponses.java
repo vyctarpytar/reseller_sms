@@ -75,7 +75,7 @@ public class ClientDeliveryResponses {
     private final ClientCallbackInterface callbackClient;
 
     /** Delivered messages: push the carrier delivery report to the client. */
-    @Scheduled(fixedRate = 15_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 15_000)
     public void sendPendingDeliveryCallbacks() {
         try {
             LocalDateTime retryBefore = AppTime.now().minusMinutes(retryIntervalMinutes);
@@ -96,7 +96,7 @@ public class ClientDeliveryResponses {
     }
 
     /** Never-sent / stuck messages: tell the client the message was not delivered. */
-    @Scheduled(fixedRate = 5 * 60_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 5 * 60_000)
     public void sendStuckMessageCallbacks() {
         try {
             LocalDateTime now = AppTime.now();
