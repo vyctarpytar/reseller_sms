@@ -50,8 +50,9 @@ public class AnnualReportService {
      * the first {@code fixedRate} tick. Now it only runs on the scheduler, 5 minutes after boot (so a
      * restart isn't competing with it) and hourly after that.
      */
-    @Scheduled(initialDelay = 300000, fixedRate = 3600000)
-    @Transactional
+    // No @Transactional: wrapping the whole run in one transaction held a pooled connection for every
+    // account's queries end to end (prod's leak detector fired on it every hour). Each save commits alone.
+    @Scheduled(initialDelay = 300000, fixedDelay = 3600000)
     public void generateQuarterlyReportsScheduled() {
         log.info("Starting scheduled quarterly report generation at: {}", AppTime.now());
 
@@ -70,29 +71,28 @@ public class AnnualReportService {
     /**
      * Generate quarterly reports for all accounts
      */
-    @Transactional
     public void generateQuarterlyReports(int year, int quarter) {
         List<Account> allAccounts = accountRepository.findAll();
 
-        // Process reports in parallel using CompletableFuture
-        List<CompletableFuture<Void>> reportFutures = allAccounts.stream().map(account -> CompletableFuture.runAsync(() -> {
+        // One account at a time on the calling (scheduler) thread. The old fan-out onto the JVM-wide
+        // ForkJoin common pool (3 threads on this box, shared with every parallel stream) ran several
+        // accounts' full-table queries at once against the pool the SMS consumers depend on. With the date
+        // predicates now range scans on idx_mqa_acc_created, each account takes milliseconds.
+        int failed = 0;
+        for (Account account : allAccounts) {
             try {
                 generateReportForAccount(account, year, quarter);
             } catch (Exception e) {
+                failed++;
                 log.error("Error generating report for account: {}", account.getAccId(), e);
             }
-        })).toList();
-
-        // Wait for all reports to complete
-        CompletableFuture<Void> allReports = CompletableFuture.allOf(reportFutures.toArray(new CompletableFuture[0]));
-
-        try {
-            allReports.join();
-            log.info("Generated quarterly reports for {} accounts", allAccounts.size());
-        } catch (Exception e) {
-            log.error("Error during parallel report generation", e);
-            throw new RuntimeException("Failed to generate some quarterly reports", e);
         }
+        log.info("Generated quarterly reports for {} accounts ({} failed)", allAccounts.size(), failed);
+    }
+
+    /** [first day of month 00:00, first day of next month 00:00) — an index-usable range, unlike EXTRACT(). */
+    private static java.time.LocalDateTime monthStart(int year, int month) {
+        return java.time.LocalDate.of(year, month, 1).atStartOfDay();
     }
 
     /**
@@ -163,14 +163,14 @@ public class AnnualReportService {
                         SUM(COALESCE(msg_Page, 1)) as total_pages
                     FROM msg.message_queue_arc 
                     WHERE msg_acc_id = ?1 
-                    AND EXTRACT(YEAR FROM msg_created_date) = ?2 
-                    AND EXTRACT(MONTH FROM msg_created_date) = ?3
+                    AND msg_created_date >= ?2
+                    AND msg_created_date < ?3
                     """;
 
             Query query = entityManager.createNativeQuery(sql);
             query.setParameter(1, accountId);
-            query.setParameter(2, year);
-            query.setParameter(3, month);
+            query.setParameter(2, monthStart(year, month));
+            query.setParameter(3, monthStart(year, month).plusMonths(1));
 
             Object[] result = (Object[]) query.getSingleResult();
 
@@ -337,10 +337,8 @@ public class AnnualReportService {
                     COUNT(*) as usage_count
                 FROM msg.message_queue_arc mq
                 WHERE mq.msg_acc_id = ?1 
-                AND EXTRACT(YEAR FROM mq.msg_created_date) = ?2 
-                AND (EXTRACT(MONTH FROM mq.msg_created_date) = ?3 
-                     OR EXTRACT(MONTH FROM mq.msg_created_date) = ?4 
-                     OR EXTRACT(MONTH FROM mq.msg_created_date) = ?5)
+                AND mq.msg_created_date >= ?2
+                AND mq.msg_created_date < ?3
                 AND mq.msg_sender_id_name IS NOT NULL
                 GROUP BY mq.msg_sender_id_name
                 ORDER BY usage_count DESC
@@ -349,10 +347,8 @@ public class AnnualReportService {
 
         Query query = entityManager.createNativeQuery(sql);
         query.setParameter(1, accountId);
-        query.setParameter(2, year);
-        query.setParameter(3, months[0]);
-        query.setParameter(4, months[1]);
-        query.setParameter(5, months[2]);
+        query.setParameter(2, monthStart(year, months[0]));
+        query.setParameter(3, monthStart(year, months[2]).plusMonths(1));
 
         try {
             Object[] result = (Object[]) query.getSingleResult();
@@ -398,18 +394,14 @@ public class AnnualReportService {
                 SELECT COUNT(DISTINCT msg_sub_mobile_no) 
                 FROM msg.message_queue_arc 
                 WHERE msg_acc_id = ?1 
-                AND EXTRACT(YEAR FROM msg_created_date) = ?2 
-                AND (EXTRACT(MONTH FROM msg_created_date) = ?3 
-                     OR EXTRACT(MONTH FROM msg_created_date) = ?4 
-                     OR EXTRACT(MONTH FROM msg_created_date) = ?5)
+                AND msg_created_date >= ?2
+                AND msg_created_date < ?3
                 """;
 
         Query query = entityManager.createNativeQuery(sql);
         query.setParameter(1, accountId);
-        query.setParameter(2, year);
-        query.setParameter(3, months[0]);
-        query.setParameter(4, months[1]);
-        query.setParameter(5, months[2]);
+        query.setParameter(2, monthStart(year, months[0]));
+        query.setParameter(3, monthStart(year, months[2]).plusMonths(1));
 
         return ((Number) query.getSingleResult()).longValue();
     }
