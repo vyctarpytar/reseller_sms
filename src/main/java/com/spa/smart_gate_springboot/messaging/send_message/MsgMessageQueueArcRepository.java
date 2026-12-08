@@ -151,7 +151,8 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
      *
      * <p>Excludes the low-balance alerts ({@code msg_created_by_email = 'AUTO'}, LowBalanceAlertCron):
      * parked for want of credit, they would otherwise go out right after the top-up that made them
-     * false ("your balance is low (0.00)") — one per throttle window the account sat empty.
+     * false ("your balance is low (0.00)") — one per throttle window the account sat empty. Rows with no
+     * text are excluded too: they can't be priced or sent, and left at the head they'd stop the resend.
      */
     @Query(value = """
             SELECT * FROM msg.message_queue_arc m
@@ -159,6 +160,7 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
               AND  m.msg_status = :msgStatus
               AND  cast(m.msg_created_date as date) > :createdAfter
               AND  m.msg_created_by_email IS DISTINCT FROM 'AUTO'
+              AND  coalesce(m.msg_message, '') <> ''
             ORDER BY m.msg_created_date, m.msg_id
             LIMIT  :limit
             """, nativeQuery = true)

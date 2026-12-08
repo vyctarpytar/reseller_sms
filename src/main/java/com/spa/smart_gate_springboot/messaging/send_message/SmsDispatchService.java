@@ -15,6 +15,7 @@ import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -50,6 +51,7 @@ public class SmsDispatchService {
     private final PlatformTransactionManager transactionManager;
     /** Field name selects the bean (RabbitMQConfig.creditResendSendExecutor) among the executors. */
     private final ThreadPoolTaskExecutor creditResendSendExecutor;
+    private final SendMetadataCache metadataCache;
 
     public enum Reservation {
         /** Inserted + debited; caller should now dispatch the carrier send. */
@@ -160,11 +162,7 @@ public class SmsDispatchService {
      * cron re-sends ERROR arcs without debiting again).
      */
     public CreditResend debitForResend(MsgMessageQueueArc arc) {
-        if (arc.getMsgCostId() == null) {
-            // A pending arc must carry its cost (every persist path records it); guard so a stray
-            // null-cost row can't NPE the whole top-up batch — log and leave it for inspection.
-            log.error("[SMS] PENDING_CREDIT arc {} has null cost — skipping resend (dedup {})",
-                    arc.getMsgId(), arc.getMsgDedupKey());
+        if (arc.getMsgCostId() == null && !fillMissingCost(arc)) {
             return CreditResend.SKIPPED;
         }
         // Debit + stamp commit together in one SHORT transaction (a crash between them can't leave the
@@ -220,13 +218,42 @@ public class SmsDispatchService {
         }
     }
 
+    /**
+     * Some paths park PENDING_CREDIT arcs without a cost (QueueMsgService's web single sends). Price them
+     * now, the same way the first send would (MQReceiverSynq: pages of 160 chars × the account's SMS
+     * price, 1.50 when unset); the debit transaction then saves cost and pages onto the arc. Without this
+     * the arc was skipped on every top-up — never billed, never sent — and a batch of them at the head of
+     * the queue stopped the resend for everything behind it. False only if the arc can't be priced.
+     */
+    private boolean fillMissingCost(MsgMessageQueueArc arc) {
+        try {
+            String text = arc.getMsgMessage();
+            if (text == null || text.isEmpty()) {
+                log.error("[SMS] PENDING_CREDIT arc {} has no cost and no message — skipping resend", arc.getMsgId());
+                return false;
+            }
+            int pages = Math.max(1, (int) Math.ceil(text.length() / 160.0));
+            BigDecimal price = metadataCache.account(arc.getMsgAccId()).smsPrice();
+            if (price == null) price = new BigDecimal("1.50");
+            arc.setMsgPage(pages);
+            arc.setMsgCostId(price.multiply(BigDecimal.valueOf(pages)));
+            log.info("[SMS] PENDING_CREDIT arc {} had no cost — priced at {} ({} page(s))",
+                    arc.getMsgId(), arc.getMsgCostId(), pages);
+            return true;
+        } catch (Exception e) {
+            log.error("[SMS] PENDING_CREDIT arc {} has no cost and could not be priced — skipping resend: {}",
+                    arc.getMsgId(), e.getMessage());
+            return false;
+        }
+    }
+
     /** Outcome of {@link #debitAndResend}, so the top-up loop knows when to stop. */
     public enum CreditResend {
         /** Debited and handed to the carrier; the arc left PENDING_CREDIT. */
         SENT,
         /** The account still can't cover it; the arc stays PENDING_CREDIT. */
         NO_CREDIT,
-        /** Not resendable (null cost); stays PENDING_CREDIT for inspection. */
+        /** Not resendable (no cost and can't be priced); stays PENDING_CREDIT for inspection. */
         SKIPPED
     }
 
