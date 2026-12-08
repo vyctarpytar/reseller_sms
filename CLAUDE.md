@@ -140,6 +140,11 @@ not an account type. `SmppConnectionService` / `POST|GET /api/v2/smpp-connection
   `AccountRepository.updateSmppEnabled` (a single-column UPDATE — saving the entity would clobber
   `acc_msg_bal`) and backfilled at boot for rows created before the column existed.
 - `smpp.gateway.public-host` / `smpp.gateway.port` are what the screen shows clients to connect to.
+- **Receipts back to SMPP clients are pushed, not polled:** when `SafDlrService` applies a DLR to an
+  arc row whose `msg_dedup_key` starts `smpp:`, `SmppDlrNotifier` publishes that key (plain text) to
+  `smpp.downstream.dlr.ready`, which the gateway consumes to send the `deliver_sm` at once. Best-effort:
+  the gateway's 5s sweep still catches anything missed. Any new code path that finalises an arc's
+  carrier status for SMPP traffic should call it too.
 
 ### Wallet / billing (double-entry ledger) — see [WALLET_DEPLOYMENT.md](WALLET_DEPLOYMENT.md)
 A real **M-PESA cash wallet (KES)** for RESELLER and TOP, plus SMS-unit inventory, recorded in one

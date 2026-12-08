@@ -347,6 +347,13 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
     void updateInitialReceiveNote(@Param("msgStatus") String msgStatus, @Param("msgStatusCode") int msgStatusCode, @Param("msgCode") List<String> msgCode, @Param("msgResponse") String msgResponse);
 
 
+    /** The {@code smpp:…} dedup key(s) of the arc row a DLR just updated — empty for non-SMPP sends. */
+    @Query(nativeQuery = true, value = """
+              select msg_dedup_key from msg.message_queue_arc
+              where msg_code = :msgCode and msg_sub_mobile_no = :msisdn and msg_dedup_key like 'smpp:%'
+            """)
+    List<String> findSmppDedupKeys(@Param("msgCode") String msgCode, @Param("msisdn") String msisdn);
+
     @Modifying
     @Transactional
     @Query(nativeQuery = true, value = """

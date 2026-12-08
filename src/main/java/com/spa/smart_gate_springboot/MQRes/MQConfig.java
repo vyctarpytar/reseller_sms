@@ -27,6 +27,12 @@ public class MQConfig {
     public static final String QUEUE = "SMART_GATE_V2_RECEIVE";
     public static final String SYNQ_QUEUE = "SMART_GATE_V2_RECEIVE_SYNQ";
     public static final String INCOMING_SMS_DLR = "sdp_gateway.sms.dlr";
+    /**
+     * Owned by the SMPP gateway (sms_smmp_gateway declares it identically): the msg_dedup_key of an
+     * SMPP-originated message whose carrier DLR was just applied, so the gateway forwards the client's
+     * receipt immediately instead of waiting for its sweep. Plain-text body, one key per message.
+     */
+    public static final String SMPP_DLR_READY = "smpp.downstream.dlr.ready";
     /** Top-up resend: each message is a batch of already-billed arc ids, sent in one carrier request. */
     public static final String CREDIT_RESEND_BATCH = "SMART_GATE_V2_CREDIT_RESEND_BATCH";
 
@@ -43,6 +49,11 @@ public class MQConfig {
     @Bean
     public Queue deliverNotes() {
         return new Queue(INCOMING_SMS_DLR, true, false, false);
+    }
+
+    @Bean
+    public Queue smppDlrReadyQueue() {
+        return new Queue(SMPP_DLR_READY, true, false, false);
     }
 
     @Bean

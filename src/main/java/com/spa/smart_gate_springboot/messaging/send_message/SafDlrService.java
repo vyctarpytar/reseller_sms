@@ -31,6 +31,7 @@ public class SafDlrService {
     private final MsgMessageQueueArcRepository msgRepo;
     private final BlackListService blackListService;
     private final AiretelService airetelService;
+    private final SmppDlrNotifier smppDlrNotifier;
 
 
     @RabbitListener(queues = {MQConfig.INCOMING_SMS_DLR}, containerFactory = "rabbitListenerContainerFactory")
@@ -104,6 +105,8 @@ public class SafDlrService {
         // Delivery time comes from this JVM in EAT, never the DB clock — the SMPP gateway reads
         // msg_delivered_date straight back out into the downstream `done date:` receipt field.
         msgRepo.updateDeliverNote(msgStatus, msgRequestId, msisdn, msgCode, AppTime.now());
+        // After the update has committed: an SMPP client's receipt goes out now, not on the next sweep.
+        smppDlrNotifier.afterDlr(msgCode, msisdn);
 
         if ("SenderName Blacklisted".equalsIgnoreCase(msgStatus)) {
             blackListService.addToBlacklist(msisdn);
