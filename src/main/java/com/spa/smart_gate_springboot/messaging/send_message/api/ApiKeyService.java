@@ -15,7 +15,6 @@ import com.spa.smart_gate_springboot.dto.Layers;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArc;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArcRepository;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgQueue;
-import com.spa.smart_gate_springboot.messaging.send_message.airtel.AiretelService;
 import com.spa.smart_gate_springboot.user.User;
 import com.spa.smart_gate_springboot.utils.StandardJsonResponse;
 import com.spa.smart_gate_springboot.utils.UniqueCodeGenerator;
@@ -43,7 +42,6 @@ public class ApiKeyService {
     private final MsgShortcodeSetupRepository shortcodeSetupRepository;
     private final RMQPublisher rmqPublisher;
     @Lazy
-    private final AiretelService airetelService;
 
     private static final String SINGLE_SMS_ENDPOINT =
             "https://backend.synqafrica.co.ke/api/v2/sandbox/single-sms";
@@ -271,20 +269,13 @@ public class ApiKeyService {
         } else {
 
 
-            boolean isAirtel = airetelService.checkIsAirtel(arcQueue.getMsgSubMobileNo());
-            log.error(" synq sending sms --> {}   -> isAirtel {} ",arcQueue.getMsgSubMobileNo(),isAirtel);
-            if (isAirtel) {
-                log.info("Sending to Airtel");
-                airetelService.sendMessageViaAirTel(arcQueue);
-            } else {
-
-                try {
-                    rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
-                } catch (Exception e) {
-                    log.error("Error Queue-ing Synq Messages : {}", e.getMessage());
-
-                }
-            }
+            // Every funded API send goes through the queue — Airtel numbers included. The consumer
+            // (MQReceiverSynq) inserts the arc and debits in one transaction, dedups on msgDedupKey, and
+            // SafBulkService routes API sends to known Airtel numbers there. Calling Airtel from here
+            // instead debited first and, if the gateway call failed, rethrew before the arc was saved:
+            // units gone, no record, nothing for the retry cron — and it held this HTTP thread for up
+            // to 3 x 30s of carrier timeouts.
+            rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
 
         }
 // Map <String,Object> resp = new HashMap<>();

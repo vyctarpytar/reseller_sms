@@ -70,7 +70,7 @@ public class SafBulkService {
             return;
         }
 
-        if (Boolean.parseBoolean(allowForAll)) {
+        if (Boolean.parseBoolean(allowForAll) || isApiSendToAirtelNumber(msg)) {
             airetelService.sendMessageViaAirTel(msg, false);
             return;
         }
@@ -112,7 +112,21 @@ public class SafBulkService {
     }
 
     public boolean isSafaricomBatchable(MsgMessageQueueArc msg) {
-        return !SmppRouteService.isTanzanian(msg.getMsgSubMobileNo()) && !Boolean.parseBoolean(allowForAll);
+        return !SmppRouteService.isTanzanian(msg.getMsgSubMobileNo()) && !Boolean.parseBoolean(allowForAll)
+                && !isApiSendToAirtelNumber(msg);
+    }
+
+    /** Marker ApiKeyService stamps on every API-key send (msgCreatedByEmail). */
+    public static final String API_SENDER_MARKER = "API_USER";
+
+    /**
+     * Only API-key sends consult msg.airtel_numbers (see CLAUDE.md): most channels still send to
+     * Safaricom regardless, and Safaricom's own DeliveryImpossible DLR drives the Airtel fallback. The
+     * lookup is one indexed EXISTS and is skipped entirely for non-API sends.
+     */
+    private boolean isApiSendToAirtelNumber(MsgMessageQueueArc msg) {
+        return API_SENDER_MARKER.equals(msg.getMsgCreatedByEmail())
+                && airetelService.checkIsAirtel(msg.getMsgSubMobileNo());
     }
 
     /**
