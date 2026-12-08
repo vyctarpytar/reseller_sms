@@ -117,9 +117,16 @@ public class JwtService {
         return Jwts.parserBuilder().setSigningKey(getSignInKey()).build().parseClaimsJws(token).getBody();
     }
 
+    /** Decoded once: this ran a Base64 decode + key build on every token parse (3+ per request). */
+    private volatile Key signInKey;
+
     private Key getSignInKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
-        return Keys.hmacShaKeyFor(keyBytes);
+        Key key = signInKey;
+        if (key == null) {
+            key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secretKey));
+            signInKey = key;
+        }
+        return key;
     }
 
 //    public String extractUserId(String token) {

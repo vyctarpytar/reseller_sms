@@ -57,6 +57,16 @@ public class UserService {
 
     public User getCurrentUser(HttpServletRequest request) {
         String tokenFromRequest = JwtService.getTokenFromRequest(request);
+        // JwtAuthenticationFilter has already, for this request, loaded the user and checked this exact
+        // token against the token table (not expired, not revoked). Reuse that instead of repeating both
+        // queries in nearly every controller call. Anything else (no auth, a different token) falls
+        // through to the DB lookup below, unchanged.
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof User principal && tokenFromRequest != null
+                && tokenFromRequest.equals(auth.getCredentials())) {
+            return principal;
+        }
         Token token = tokenRepository.findByTokenAndRevokedAndExpired(tokenFromRequest, false, false).orElseThrow(() -> new GlobalExceptionHandler.ResourceNotFoundException("Token invalid"));
         return findById(token.getUsrId());
     }
