@@ -190,6 +190,11 @@ public class QueueMsgService {
         rmqPublisher.publishToOutQueue(msgQueue, MQConfig.QUEUE);
     }
 
+    /** Many messages on one channel with a single broker confirm. Throws if not confirmed. */
+    public void publishNewMessages(java.util.List<MsgQueue> msgQueues) {
+        rmqPublisher.publishAllToOutQueue(msgQueues, MQConfig.QUEUE);
+    }
+
     public StandardJsonResponse uploadSmsCsvFile(MultipartFile file, User user) {
         StandardJsonResponse response = new StandardJsonResponse();
         try (InputStream inputStream = file.getInputStream(); Workbook workbook = new XSSFWorkbook(inputStream)) {

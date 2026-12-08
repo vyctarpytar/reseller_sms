@@ -87,38 +87,95 @@ public class ScheduleService {
         return resp;
     }
 
-    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 5000)
+    private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    /** Members published per confirmed RabbitMQ batch. */
+    private static final int PUBLISH_CHUNK = 1000;
+
+    /**
+     * A schedule this late is marked MISSED instead of being sent: a campaign meant for 09:00 arriving
+     * hours later (after an outage, or because it was saved with a time already in the past) does more
+     * harm than good, and the status makes it visible instead of leaving it PENDING forever.
+     */
+    @org.springframework.beans.factory.annotation.Value("${sms.schedule.grace-minutes:60}")
+    private long graceMinutes;
+
+    /**
+     * Release every PENDING schedule that is due. The old version matched {@code release_time = <this
+     * minute>} exactly, so any minute the job didn't run in (a deploy or restart, the 60s boot delay, a
+     * busy scheduler, a long group publish) and any time stored with seconds was skipped forever and stayed
+     * PENDING. Now: everything due within {@code sms.schedule.grace-minutes} is sent, anything older is
+     * marked MISSED.
+     *
+     * <p>A schedule is marked SENT only after RabbitMQ has confirmed every message. If publishing fails it
+     * stays PENDING and is retried on the next tick; each message carries a stable dedup key
+     * ({@code sched:<schId>:<memberId>}), so members already published are skipped by the consumer, not
+     * sent twice. Each schedule is handled on its own, so one bad row can't hold back the rest.
+     */
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedDelay = 15000)
     public void runScheduledMessages() {
-
         LocalDateTime now = AppTime.now();
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-        String formattedDate = now.format(formatter);
-
-        List<Schedule> scheduleList = scheduleRepository.findAllBySchReleaseTimeEqualsAndSchStatus(formattedDate, "PENDING");
-        for (Schedule schedule : scheduleList) {
-            log.info("running schedule for time {}", schedule.getSchReleaseTime());
-
-            if (schedule.getSchGrpId() != null) {
-                List<ChMember> memberList = memberService.getChMembersByGroupId(schedule.getSchGrpId());
-                for (ChMember m : memberList) {
-                    String message = reformatMessage(schedule.getSchMessage(), m);
-                    MsgQueue msgQueue = MsgQueue.builder().msgAccId(schedule.getSchAccId()).msgStatus("PENDING_PROCESSING").msgSenderId(schedule.getSchSenderid()).msgMessage(message).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(m.getChTelephone()).msgCreatedBy(schedule.getSchCreatedById()).msgGroupId(schedule.getSchGrpId()).msgSourceIpAddress(schedule.getSchSourceIp()).build();
-                    queueMsgService.publishNewMessage(msgQueue);
-                }
-
-            } else {
-                // send to one mobile number
-                String message = schedule.getSchMessage();
-                MsgQueue msgQueue = MsgQueue.builder().msgAccId(schedule.getSchAccId()).msgStatus("PENDING_PROCESSING").msgSenderId(schedule.getSchSenderid()).msgMessage(message).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(schedule.getSchPhoneNumber()).msgCreatedBy(schedule.getSchCreatedById()).msgGroupId(schedule.getSchGrpId()).msgSourceIpAddress(schedule.getSchSourceIp()).build();
-                queueMsgService.publishNewMessage(msgQueue);
+        List<Schedule> due = scheduleRepository.findDue(now.format(MINUTE));
+        for (Schedule schedule : due) {
+            try {
+                releaseOrMiss(schedule, now);
+            } catch (Exception e) {
+                log.error("Schedule {} (release {}) failed to publish — left PENDING to retry: {}",
+                        schedule.getSchId(), schedule.getSchReleaseTime(), e.getMessage(), e);
             }
-            schedule.setSchStatus("SENT");
+        }
+    }
+
+    private void releaseOrMiss(Schedule schedule, LocalDateTime now) {
+        LocalDateTime releaseAt = parseReleaseTime(schedule.getSchReleaseTime());
+        if (releaseAt == null || releaseAt.isBefore(now.minusMinutes(graceMinutes))) {
+            log.warn("Schedule {} release time {} is more than {} min past (or unreadable) — marking MISSED, not sending",
+                    schedule.getSchId(), schedule.getSchReleaseTime(), graceMinutes);
+            schedule.setSchStatus("MISSED");
+            schedule.setSchUpdatedOn(now);
             scheduleRepository.save(schedule);
-
-
+            return;
         }
 
+        log.info("Releasing schedule {} (release {})", schedule.getSchId(), schedule.getSchReleaseTime());
+        if (schedule.getSchGrpId() != null) {
+            List<ChMember> members = memberService.getChMembersByGroupId(schedule.getSchGrpId());
+            List<MsgQueue> chunk = new ArrayList<>(Math.min(PUBLISH_CHUNK, members.size()));
+            for (ChMember m : members) {
+                MsgQueue msg = buildMessage(schedule, reformatMessage(schedule.getSchMessage(), m), m.getChTelephone());
+                msg.setMsgDedupKey("sched:" + schedule.getSchId() + ":" + m.getChId());
+                chunk.add(msg);
+                if (chunk.size() == PUBLISH_CHUNK) {
+                    queueMsgService.publishNewMessages(chunk);
+                    chunk = new ArrayList<>(PUBLISH_CHUNK);
+                }
+            }
+            queueMsgService.publishNewMessages(chunk);
+        } else {
+            MsgQueue msg = buildMessage(schedule, schedule.getSchMessage(), schedule.getSchPhoneNumber());
+            msg.setMsgDedupKey("sched:" + schedule.getSchId());
+            queueMsgService.publishNewMessage(msg);
+        }
+        schedule.setSchStatus("SENT");
+        schedule.setSchUpdatedOn(now);
+        scheduleRepository.save(schedule);
+    }
 
+    private static MsgQueue buildMessage(Schedule schedule, String message, String mobile) {
+        return MsgQueue.builder().msgAccId(schedule.getSchAccId()).msgStatus("PENDING_PROCESSING")
+                .msgSenderId(schedule.getSchSenderid()).msgMessage(message).msgCreatedDate(AppTime.nowDate())
+                .msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(mobile)
+                .msgCreatedBy(schedule.getSchCreatedById()).msgGroupId(schedule.getSchGrpId())
+                .msgSourceIpAddress(schedule.getSchSourceIp()).build();
+    }
+
+    /** "yyyy-MM-dd HH:mm" or "yyyy-MM-dd HH:mm:ss" (both exist in prod); null when unreadable. */
+    static LocalDateTime parseReleaseTime(String value) {
+        if (value == null || value.length() < 16) return null;
+        try {
+            return LocalDateTime.parse(value.substring(0, 16).replace('T', ' '), MINUTE);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public StandardJsonResponse getFilteredSchedules(ScheduleFilterDto filterDto, User user) {
