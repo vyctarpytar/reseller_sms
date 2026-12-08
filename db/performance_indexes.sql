@@ -99,3 +99,21 @@ ANALYZE js_core.operator_prefix;
 --                AND msg_created_date <  date_trunc('day', now()) + interval '1 day'
 -- so idx_mqa_acc_created / idx_mqa_status_created can serve them.
 -- ----------------------------------------------------------------------------
+
+
+-- ── 2026-12-08 capacity audit (APPLIED on prod) ─────────────────────────────
+
+-- Group sends / scheduled campaigns load members by group: findByChGroupIdOrderByChIdDesc.
+-- Without it every group send seq-scanned the whole grp_members table (1.1B tuples read on prod).
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_grp_members_group
+    ON js_core.grp_members (ch_group_id);
+
+-- Duplicates on the hottest insert path — every arc INSERT maintained them for nothing:
+--   ix_mqa_dedup_key            = uq_mqa_dedup_key minus the UNIQUE (the unique one serves the same lookups)
+--   message_queue_arc_msg_id_idx = the primary key again
+--   message_queue_arc_msg_acc_id_idx = leading column of idx_mqa_acc_created
+--   message_queue_arc_msg_code_msg_sub_mobile_no_idx = idx_mqa_msg_code covers msg_code(+msisdn) lookups
+DROP INDEX CONCURRENTLY IF EXISTS msg.ix_mqa_dedup_key;
+DROP INDEX CONCURRENTLY IF EXISTS msg.message_queue_arc_msg_id_idx;
+DROP INDEX CONCURRENTLY IF EXISTS msg.message_queue_arc_msg_acc_id_idx;
+DROP INDEX CONCURRENTLY IF EXISTS msg.message_queue_arc_msg_code_msg_sub_mobile_no_idx;

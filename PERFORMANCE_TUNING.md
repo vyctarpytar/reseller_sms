@@ -154,6 +154,17 @@ vs `/opt/app` gotcha.)
 
 ## 4. Postgres — `postgresql.conf` (8 GB / 4-core, shared box)
 
+> **Applied on prod 2026-12-08** with `ALTER SYSTEM` (lives in `postgresql.auto.conf`; undo one with
+> `ALTER SYSTEM RESET <name>`). Before that prod ran stock defaults — `shared_buffers` 128 MB, spinning-disk
+> costs, ~94% cache hit. Actual values: `shared_buffers=1GB` (not 1280MB — the SMPP gateway's JVM also lives
+> here), `shared_preload_libraries=pg_stat_statements`, `effective_cache_size=3GB`, `work_mem=8MB`,
+> `maintenance_work_mem=256MB`, `random_page_cost=1.1`, `effective_io_concurrency=200`, `max_wal_size=2GB`,
+> `min_wal_size=512MB`, `checkpoint_completion_target=0.9`, `wal_compression=on`,
+> `idle_in_transaction_session_timeout=10min`, `log_min_duration_statement=2s`; plus per-table autovacuum
+> (`scale_factor 0.02 / analyze 0.01`) on `msg.message_queue_arc` and `smpp.inbound_dlr`. `shared_buffers`
+> and `shared_preload_libraries` need a restart: do it with sms-app STOPPED (messages wait in RabbitMQ) —
+> a consumer that loses its DB mid-message acks it before any arc row exists, so it is lost.
+
 ```conf
 max_connections = 100               # >= Hikari pool (32) + psql/admin headroom. VERIFY this: the pool
                                     # was raised to 32 in §1b, and PG refuses connections past the cap
@@ -179,6 +190,11 @@ sudo systemctl restart postgresql
 ---
 
 ## 5. RabbitMQ — `/etc/rabbitmq/rabbitmq.conf`
+
+> **Applied on prod 2026-12-08** (live via `rabbitmqctl` and persisted): `vm_memory_high_watermark.absolute =
+> 1536MB`, `disk_free_limit.absolute = 2GB` (it was the 47 MB default). Also installed
+> `/etc/logrotate.d/synq-apps` — daily / 500 MB, 14 kept, copytruncate — for `/opt/logs/*.log`, which had
+> grown to 1.6 GB and 2.7 GB unrotated.
 
 Cap its memory so a queue backlog can't OOM the box:
 ```conf
