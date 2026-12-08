@@ -12,8 +12,12 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.StringJoiner;
 
 /**
@@ -44,6 +48,8 @@ public class SmsDispatchService {
     private final AccountService accountService;
     private final SafBulkService safBulkService;
     private final PlatformTransactionManager transactionManager;
+    /** Field name selects the bean (RabbitMQConfig.creditResendSendExecutor) among the executors. */
+    private final ThreadPoolTaskExecutor creditResendSendExecutor;
 
     public enum Reservation {
         /** Inserted + debited; caller should now dispatch the carrier send. */
@@ -139,6 +145,21 @@ public class SmsDispatchService {
      * no delete.
      */
     public CreditResend debitAndResend(MsgMessageQueueArc arc) {
+        CreditResend outcome = debitForResend(arc);
+        if (outcome == CreditResend.SENT) {
+            dispatchSend(arc);
+        }
+        return outcome;
+    }
+
+    /**
+     * The billing half of {@link #debitAndResend}: debit the PENDING_CREDIT arc and stamp it
+     * PENDING_PROCESSING with a fresh msgCode, but do NOT send. {@code SENT} here means "funded and ready
+     * to send" — the credit-resend batcher then publishes it to the batch queue. Once this returns
+     * {@code SENT} the units are spent, so the caller must either send the arc or mark it ERROR (the retry
+     * cron re-sends ERROR arcs without debiting again).
+     */
+    public CreditResend debitForResend(MsgMessageQueueArc arc) {
         if (arc.getMsgCostId() == null) {
             // A pending arc must carry its cost (every persist path records it); guard so a stray
             // null-cost row can't NPE the whole top-up batch — log and leave it for inspection.
@@ -146,14 +167,57 @@ public class SmsDispatchService {
                     arc.getMsgId(), arc.getMsgDedupKey());
             return CreditResend.SKIPPED;
         }
-        if (!accountService.tryDebitAccountMsgBal(arc.getMsgAccId(), arc.getMsgCostId())) {
-            return CreditResend.NO_CREDIT; // still no credit — leave it pending for the next top-up
+        // Debit + stamp commit together in one SHORT transaction (a crash between them can't leave the
+        // units debited with the arc still PENDING_CREDIT, to be debited again by the next top-up), and
+        // the commit releases the jsc_accounts row lock before any carrier I/O. Holding it across sends
+        // blocks every consumer debiting the same account. Callers must not wrap this in an outer
+        // transaction, or REQUIRED joins it and the lock is held until that one ends.
+        Boolean funded = new TransactionTemplate(transactionManager).execute(s -> {
+            if (!accountService.tryDebitAccountMsgBal(arc.getMsgAccId(), arc.getMsgCostId())) {
+                return false;
+            }
+            arc.setMsgCode(new UniqueCodeGenerator().generateSecureApiKey());
+            arc.setMsgStatus("PENDING_PROCESSING");
+            arcRepo.save(arc);
+            return true;
+        });
+        return Boolean.TRUE.equals(funded) ? CreditResend.SENT : CreditResend.NO_CREDIT;
+    }
+
+    /**
+     * Send several already-billed arcs IN PARALLEL on {@code creditResendSendExecutor}: arcs bound for
+     * Safaricom are grouped into requests of up to {@code safaricom.max-dataset-size}, each request one
+     * task; Tanzanian (SMPP) and Airtel-routed arcs are one task each via {@link #dispatchSend}. Returns
+     * when every task has finished, so the consumer acks only after the batch went out. Never throws — a
+     * failed Safaricom request marks its arcs ERROR for the retry cron, same as {@link #dispatchSend}.
+     */
+    public void dispatchBatch(List<MsgMessageQueueArc> arcs) {
+        List<MsgMessageQueueArc> safaricom = new ArrayList<>(arcs.size());
+        List<CompletableFuture<Void>> tasks = new ArrayList<>();
+        for (MsgMessageQueueArc arc : arcs) {
+            if (safBulkService.isSafaricomBatchable(arc)) {
+                safaricom.add(arc);
+            } else {
+                tasks.add(CompletableFuture.runAsync(() -> dispatchSend(arc), creditResendSendExecutor));
+            }
         }
-        arc.setMsgCode(new UniqueCodeGenerator().generateSecureApiKey());
-        arc.setMsgStatus("PENDING_PROCESSING");
-        arcRepo.save(arc);
-        dispatchSend(arc);
-        return CreditResend.SENT;
+        int max = safBulkService.maxDataSetSize();
+        for (int i = 0; i < safaricom.size(); i += max) {
+            List<MsgMessageQueueArc> chunk = List.copyOf(safaricom.subList(i, Math.min(i + max, safaricom.size())));
+            tasks.add(CompletableFuture.runAsync(() -> sendSafaricomChunk(chunk), creditResendSendExecutor));
+        }
+        CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).join();
+    }
+
+    private void sendSafaricomChunk(List<MsgMessageQueueArc> chunk) {
+        try {
+            safBulkService.sendSafaricomBatch(chunk);
+        } catch (Exception e) {
+            List<String> codes = chunk.stream().map(MsgMessageQueueArc::getMsgCode).toList();
+            log.error("[SMS] carrier batch send threw for {} message(s), first msgCode {} (acc {})",
+                    codes.size(), codes.get(0), chunk.get(0).getMsgAccId(), e);
+            arcRepo.updateInitialReceiveNote("ERROR", 0, codes, sendExceptionReason(e));
+        }
     }
 
     /** Outcome of {@link #debitAndResend}, so the top-up loop knows when to stop. */

@@ -124,6 +124,66 @@ public class RabbitMQConfig {
         return factory;
     }
 
+    /** Batches of the top-up resend in flight at once (each one carrier request of up to batch-size SMS). */
+    @Value("${sms.credit-resend.listener.concurrency:4}")
+    private int creditResendConcurrency;
+
+    @Value("${sms.credit-resend.listener.max-concurrency:8}")
+    private int creditResendMaxConcurrency;
+
+    /**
+     * Consumers of {@code MQConfig.CREDIT_RESEND_BATCH}: same contract as the SMS factory (manual ack on
+     * the consumer thread, prefetch 1, never requeue — failures are ERROR rows for the retry cron), but
+     * with its OWN thread pool. Sharing smsListenerTaskExecutor would let these consumers take threads
+     * the SMS container's maxConcurrentConsumers was sized for.
+     */
+    @Bean
+    public SimpleRabbitListenerContainerFactory creditResendListenerContainerFactory(ConnectionFactory connectionFactory) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(creditResendConcurrency);
+        executor.setMaxPoolSize(creditResendMaxConcurrency + 2);
+        executor.setQueueCapacity(0);
+        executor.setKeepAliveSeconds(60);
+        executor.setThreadNamePrefix("creditResend-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setConcurrentConsumers(creditResendConcurrency);
+        factory.setMaxConcurrentConsumers(creditResendMaxConcurrency);
+        factory.setPrefetchCount(1);
+        factory.setTaskExecutor(executor);
+        factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
+        factory.setDefaultRequeueRejected(false);
+        factory.setRecoveryBackOff(new ExponentialBackOff(1000, 2.0));
+        factory.setContainerCustomizer(container -> container.setShutdownTimeout(5000));
+        factory.setErrorHandler(t -> log.error("Error in credit-resend RMQ listener", t));
+        return factory;
+    }
+
+    /** Carrier calls in flight at once for the top-up resend, across ALL its batch consumers. */
+    @Value("${sms.credit-resend.send-parallelism:16}")
+    private int creditResendSendParallelism;
+
+    /**
+     * Sends the pieces of a resend batch in parallel (one task per Safaricom request, per SMPP arc, per
+     * Airtel arc). Shared by every batch consumer, so its size is the global cap on concurrent carrier
+     * calls from the resend. Tasks are short and bounded (a batch is at most sms.credit-resend.batch-size),
+     * so the queue holds every consumer's batch; CallerRunsPolicy (send on the consumer thread) if not.
+     */
+    @Bean
+    public ThreadPoolTaskExecutor creditResendSendExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(creditResendSendParallelism);
+        executor.setMaxPoolSize(creditResendSendParallelism);
+        executor.setQueueCapacity(2000);
+        executor.setThreadNamePrefix("creditSend-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        return executor;
+    }
+
     @Bean
     public ThreadPoolTaskExecutor smsListenerTaskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

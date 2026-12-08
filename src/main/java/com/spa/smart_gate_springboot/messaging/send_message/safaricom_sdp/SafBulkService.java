@@ -93,6 +93,66 @@ public class SafBulkService {
     }
 
 
+    /**
+     * True when {@link #sendArcSms} would send this arc to Safaricom, so it may share one carrier
+     * request with others ({@link #sendSafaricomBatch}). Tanzanian numbers (SMPP) and the Airtel-for-all
+     * switch go one by one through {@link #sendArcSms}. Keep in step with its branch order.
+     */
+    /**
+     * Most recipients per Safaricom request. 1 (one SMS per request) until Safaricom confirms in writing
+     * that a multi-item dataSet is accepted, its maximum size, and how a partial failure is reported —
+     * see PERFORMANCE_TUNING.md. Raise it then; nothing else changes.
+     */
+    @Value("${safaricom.max-dataset-size:1}")
+    private int maxDataSetSize;
+
+    /** {@link #maxDataSetSize}, at least 1: the most arcs one {@link #sendSafaricomBatch} call should carry. */
+    public int maxDataSetSize() {
+        return Math.max(1, maxDataSetSize);
+    }
+
+    public boolean isSafaricomBatchable(MsgMessageQueueArc msg) {
+        return !SmppRouteService.isTanzanian(msg.getMsgSubMobileNo()) && !Boolean.parseBoolean(allowForAll);
+    }
+
+    /**
+     * Send already-billed arcs to Safaricom in ONE request (each arc is one {@code dataSet} entry), over
+     * whichever API {@code safaricom.api.version} selects. Only for arcs {@link #isSafaricomBatchable}.
+     */
+    public void sendSafaricomBatch(List<MsgMessageQueueArc> msgs) throws Exception {
+        if (msgs.isEmpty()) return;
+        int max = Math.max(1, maxDataSetSize);
+        if (msgs.size() > max) {
+            // Split to what the carrier is confirmed to accept. A chunk that throws marks only itself
+            // ERROR, so one bad request can't fail the chunks after it.
+            for (int i = 0; i < msgs.size(); i += max) {
+                List<MsgMessageQueueArc> chunk = msgs.subList(i, Math.min(i + max, msgs.size()));
+                try {
+                    sendSafaricomBatch(chunk);
+                } catch (Exception e) {
+                    log.error("[SAF] chunk of {} threw (first msgCode={})", chunk.size(), chunk.get(0).getMsgCode(), e);
+                    msgMessageQueueArcRepository.updateInitialReceiveNote("ERROR", 0,
+                            chunk.stream().map(MsgMessageQueueArc::getMsgCode).toList(),
+                            "SEND_EXCEPTION: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+                }
+            }
+            return;
+        }
+        if ("v2".equalsIgnoreCase(safApiVersion)) {
+            safaricomRestBulkService.sendBatch(msgs);
+            return;
+        }
+        SendBulkSafReq req = new SendBulkSafReq();
+        List<SafBulkDataSet> dataSets = new ArrayList<>(msgs.size());
+        for (MsgMessageQueueArc msg : msgs) {
+            dataSets.add(getSafBulkDataSet(msg.getMsgMessage(), msg.getMsgSubMobileNo(), msg.getMsgCode(),
+                    msg.getMsgSenderIdName().trim(), msg.getMsgAccId()));
+        }
+        req.setDataSet(dataSets);
+        log.info("[SAF] Using legacy SDP (v1) for a batch of {} (first msgCode={})", msgs.size(), msgs.get(0).getMsgCode());
+        sendBulkToSaf(req);
+    }
+
     public void sendBulkToSaf(SendBulkSafReq sendBulkSafReq) throws Exception {
 
         sendBulkSafReq.setTimeStamp(String.valueOf(System.currentTimeMillis()));

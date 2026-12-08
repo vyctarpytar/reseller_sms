@@ -170,6 +170,17 @@ public class LowBalanceAlertCron {
         if (TextUtils.isEmpty(mobile)) {
             return false;
         }
+        // The alert is paid from the account's own balance. If that can't cover one SMS it would only be
+        // parked PENDING_CREDIT and go out after the top-up, saying the balance is low when it no longer
+        // is — so send the email alone. (Same default price as MQReceiverSynq.costPerSms; a 2-page
+        // message that still falls short is excluded from the top-up resend by findOldestPendingCredit.)
+        BigDecimal price = acc.getAccSmsPrice() == null ? new BigDecimal("1.50") : acc.getAccSmsPrice();
+        BigDecimal balance = acc.getAccMsgBal() == null ? BigDecimal.ZERO : acc.getAccMsgBal();
+        if (balance.compareTo(price) < 0) {
+            log.info("Low-balance SMS skipped acc={}: balance {} can't pay for it (price {})",
+                    acc.getAccId(), balance, price);
+            return false;
+        }
         String senderId = resolveSenderId(acc.getAccId());
         if (TextUtils.isEmpty(senderId)) {
             log.warn("No sender id configured for acc={}, skipping low-balance SMS", acc.getAccId());

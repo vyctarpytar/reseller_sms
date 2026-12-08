@@ -1,6 +1,7 @@
 package com.spa.smart_gate_springboot.messaging.send_message;
 
 import com.spa.smart_gate_springboot.MQRes.MQConfig;
+import org.springframework.beans.factory.annotation.Value;
 import com.spa.smart_gate_springboot.MQRes.RMQPublisher;
 import com.spa.smart_gate_springboot.account_setup.account.Account;
 import com.spa.smart_gate_springboot.account_setup.account.AccountService;
@@ -301,7 +302,16 @@ public class QueueMsgService {
      */
     private final Set<UUID> creditResendInFlight = ConcurrentHashMap.newKeySet();
 
+    /**
+     * {@code NOT_SUPPORTED} overrides the class-level {@code @Transactional} on purpose. Inherited, it
+     * wrapped the WHOLE loop — thousands of debits plus a carrier HTTP call each — in one transaction, so
+     * the first debit's row lock on {@code jsc_accounts} was held until the loop ended. Every consumer
+     * sending for that account then blocked in {@code SmsDispatchService.reserveAndDebit} holding a pooled
+     * connection (Hikari "Apparent connection leak detected"), starving the pool. Each
+     * {@code debitAndResend} now commits its own short debit+stamp transaction instead.
+     */
     @Async
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public void resendPendingSMSAccountCredit(UUID accId) {
         if (!creditResendInFlight.add(accId)) {
             log.info("Pending-credit resend already running for account {} — skipping this trigger", accId);
@@ -314,47 +324,75 @@ public class QueueMsgService {
         }
     }
 
+    /** Arcs per carrier request on the top-up resend (one RabbitMQ message = one Safaricom request). */
+    @Value("${sms.credit-resend.batch-size:100}")
+    private int creditResendBatchSize;
+
     /**
-     * In-place top-up resend: debit each PENDING_CREDIT arc and, if funded, send it (no delete +
-     * republish; the arc is the source of truth). Oldest first, always reading from the head — a sent
-     * arc leaves PENDING_CREDIT, so the next read returns the next rows. The old offset paging skipped
-     * a page of 500 for every page it sent.
+     * In-place top-up resend, batched: read the oldest PENDING_CREDIT arcs a batch at a time, debit each
+     * (short per-arc transaction; the arc becomes PENDING_PROCESSING with a fresh msgCode), then publish
+     * the funded ids as ONE message to {@link MQConfig#CREDIT_RESEND_BATCH}. {@link CreditResendBatchListener}
+     * consumers send each batch in a single carrier request, several batches at once. This loop does only
+     * DB work and a publish, so it no longer waits on the carrier per SMS.
      *
-     * <p>Stops when the account runs out ({@code NO_CREDIT}: the rest stays pending for the next
-     * top-up or cron tick) or when a whole batch sends nothing (only un-resendable rows left at the
-     * head), so it can never spin on the same rows.
+     * <p>Always reads from the head — a debited arc leaves PENDING_CREDIT, so the next read returns the
+     * next rows. Stops when the account runs out ({@code NO_CREDIT}: the rest stays pending for the next
+     * top-up or cron tick) or when a whole batch funds nothing, so it can never spin on the same rows.
      */
     private void resendPendingCredit(UUID accId) {
-        final int batchSize = 500;
+        final int batchSize = Math.max(1, creditResendBatchSize);
         LocalDate createdAfter = AppTime.today().minusDays(3);
-        int sent = 0;
+        int queued = 0;
+        int batches = 0;
         while (true) {
             List<MsgMessageQueueArc> pending = arcRepository.findOldestPendingCredit(
                     accId, "PENDING_CREDIT", createdAfter, batchSize);
             if (pending.isEmpty()) {
                 break;
             }
-            int sentThisBatch = 0;
+            List<MsgMessageQueueArc> funded = new ArrayList<>(pending.size());
             boolean outOfCredit = false;
             for (MsgMessageQueueArc arc : pending) {
-                SmsDispatchService.CreditResend outcome = smsDispatchService.debitAndResend(arc);
+                SmsDispatchService.CreditResend outcome = smsDispatchService.debitForResend(arc);
                 if (outcome == SmsDispatchService.CreditResend.SENT) {
-                    sentThisBatch++;
+                    funded.add(arc);
                 } else if (outcome == SmsDispatchService.CreditResend.NO_CREDIT) {
                     outOfCredit = true;
                     break;
                 }
             }
-            sent += sentThisBatch;
-            if (outOfCredit || sentThisBatch == 0 || pending.size() < batchSize) {
+            if (!funded.isEmpty()) {
+                publishCreditResendBatch(accId, funded);
+                queued += funded.size();
+                batches++;
+            }
+            if (outOfCredit || funded.isEmpty() || pending.size() < batchSize) {
                 if (outOfCredit) {
-                    log.info("Pending-credit resend for account {}: credit exhausted after {} message(s)", accId, sent);
+                    log.info("Pending-credit resend for account {}: credit exhausted after {} message(s)", accId, queued);
                 }
                 break;
             }
         }
-        if (sent > 0) {
-            log.info("Pending-credit resend for account {}: {} message(s) debited and sent", accId, sent);
+        if (queued > 0) {
+            log.info("Pending-credit resend for account {}: {} message(s) debited and queued in {} batch(es)",
+                    accId, queued, batches);
+        }
+    }
+
+    /**
+     * The units for these arcs are already spent, so if the publish fails they are marked ERROR: the retry
+     * cron re-sends ERROR arcs without debiting again. Left PENDING_PROCESSING they would never go out.
+     */
+    private void publishCreditResendBatch(UUID accId, List<MsgMessageQueueArc> funded) {
+        List<UUID> ids = funded.stream().map(MsgMessageQueueArc::getMsgId).toList();
+        try {
+            rmqPublisher.publishToOutQueue(new CreditResendBatch(accId, ids), MQConfig.CREDIT_RESEND_BATCH);
+        } catch (Exception e) {
+            log.error("Pending-credit resend for account {}: publishing a batch of {} failed — marking ERROR for the retry cron",
+                    accId, ids.size(), e);
+            arcRepository.updateInitialReceiveNote("ERROR", 0,
+                    funded.stream().map(MsgMessageQueueArc::getMsgCode).toList(),
+                    "BATCH_PUBLISH_FAILED: " + e.getClass().getSimpleName());
         }
     }
 

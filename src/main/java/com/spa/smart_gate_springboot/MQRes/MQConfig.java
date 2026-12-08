@@ -27,6 +27,8 @@ public class MQConfig {
     public static final String QUEUE = "SMART_GATE_V2_RECEIVE";
     public static final String SYNQ_QUEUE = "SMART_GATE_V2_RECEIVE_SYNQ";
     public static final String INCOMING_SMS_DLR = "sdp_gateway.sms.dlr";
+    /** Top-up resend: each message is a batch of already-billed arc ids, sent in one carrier request. */
+    public static final String CREDIT_RESEND_BATCH = "SMART_GATE_V2_CREDIT_RESEND_BATCH";
 
     @Bean
     public Queue queue() {
@@ -41,6 +43,11 @@ public class MQConfig {
     @Bean
     public Queue deliverNotes() {
         return new Queue(INCOMING_SMS_DLR, true, false, false);
+    }
+
+    @Bean
+    public Queue creditResendBatchQueue() {
+        return new Queue(CREDIT_RESEND_BATCH, true, false, false);
     }
 
     @Bean

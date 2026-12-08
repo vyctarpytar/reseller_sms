@@ -148,12 +148,17 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
      * Always read from the head (no offset): every row the resend funds leaves {@code :msgStatus}, so
      * the next call returns the next rows. Offset paging over this set skipped a page of 500 for every
      * page it sent. Oldest first, so a partial top-up funds the queue in arrival order.
+     *
+     * <p>Excludes the low-balance alerts ({@code msg_created_by_email = 'AUTO'}, LowBalanceAlertCron):
+     * parked for want of credit, they would otherwise go out right after the top-up that made them
+     * false ("your balance is low (0.00)") — one per throttle window the account sat empty.
      */
     @Query(value = """
             SELECT * FROM msg.message_queue_arc m
             WHERE  m.msg_acc_id = :accountId
               AND  m.msg_status = :msgStatus
               AND  cast(m.msg_created_date as date) > :createdAfter
+              AND  m.msg_created_by_email IS DISTINCT FROM 'AUTO'
             ORDER BY m.msg_created_date, m.msg_id
             LIMIT  :limit
             """, nativeQuery = true)
