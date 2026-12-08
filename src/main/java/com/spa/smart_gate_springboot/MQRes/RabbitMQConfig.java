@@ -66,7 +66,11 @@ public class RabbitMQConfig {
         connectionFactory.setUsername(rabbitmqUsername);
         connectionFactory.setPassword(rabbitmqPassword);
         connectionFactory.setPort(Integer.parseInt(rabbitmqPort));
-
+        // RMQPublisher waits for a publisher confirm on every publish (see there).
+        connectionFactory.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.SIMPLE);
+        // 32 SMS + 16 DLR + 8 resend consumers plus up to 64 Tomcat threads publishing: the default
+        // cache of 25 channels churned (open/close per publish) under load.
+        connectionFactory.setChannelCacheSize(64);
         return connectionFactory;
     }
 
@@ -244,6 +248,20 @@ public class RabbitMQConfig {
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(30000);
         return new RestTemplate(factory);
+    }
+
+    /**
+     * The template RMQPublisher publishes with. usePublisherConnection = a separate AMQP connection from
+     * the listener containers: when RabbitMQ hits a memory/disk alarm it blocks PUBLISHING connections,
+     * and if consumers shared that connection their acks would stall too, so the queue could never drain
+     * and the alarm never clear.
+     */
+    @Bean
+    public RabbitTemplate publisherRabbitTemplate(ConnectionFactory connectionFactory) {
+        RabbitTemplate template = new RabbitTemplate(connectionFactory);
+        template.setMessageConverter(new Jackson2JsonMessageConverter());
+        template.setUsePublisherConnection(true);
+        return template;
     }
 
     @Bean

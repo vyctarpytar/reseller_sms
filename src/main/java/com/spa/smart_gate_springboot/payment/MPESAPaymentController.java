@@ -40,7 +40,7 @@ public class MPESAPaymentController {
         StkCallbackDto stk = objectMapper.convertValue(payment, StkCallbackDto.class);
         if (stk.isStkCallback()) {
             try {
-                rmqPublisher.publishToOutQueue(payment, "MPESA_STK_CALLBACK");
+                archive(payment, "MPESA_STK_CALLBACK");
                 invoiceService.handleStkCallback(stk);
             } catch (Exception e) {
                 log.error("Failed to process STK callback : {}", e.getMessage());
@@ -54,7 +54,7 @@ public class MPESAPaymentController {
         PaymentDto paymentDto = objectMapper.convertValue(payment, PaymentDto.class);
         try {
 
-            rmqPublisher.publishToOutQueue(payment, "MPESA_C2B_TRANSACTION_RECEIVE");
+            archive(payment, "MPESA_C2B_TRANSACTION_RECEIVE");
 
             invoiceService.receivePayment(paymentDto);
             response.put("ResultCode", "0");
@@ -78,10 +78,22 @@ public class MPESAPaymentController {
             throw new RuntimeException(e);
         }
 
-        rmqPublisher.publishToOutQueue(obj, "MPESA_C2B_TRANSACTION_VALIDATE");
+        archive(obj, "MPESA_C2B_TRANSACTION_VALIDATE");
         Map<String, String> response = new HashMap<>();
         response.put("ResultCode", "0");
         response.put("ResultDesc", "Accepted");
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Copy of the raw callback onto an archive queue (nothing consumes these). Best-effort: the publish now
+     * waits for a broker confirm and can throw, and a RabbitMQ hiccup must never make us reject a payment.
+     */
+    private void archive(Object payload, String queue) {
+        try {
+            rmqPublisher.publishToOutQueue(payload, queue);
+        } catch (Exception e) {
+            log.warn("Could not archive M-PESA callback to {}: {}", queue, e.getMessage());
+        }
     }
 }

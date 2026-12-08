@@ -177,21 +177,17 @@ public class QueueMsgService {
         return resp;
     }
 
+    /**
+     * Throws if RabbitMQ does not confirm the message. Never swallow it: there is no DB row for the message
+     * until the consumer runs, so a swallowed failure was a send the user was told succeeded and that
+     * nothing could ever retry.
+     */
     public void publishNewMessageSynq(MsgQueue msgQueue) {
-        try {
-            rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
-        } catch (Exception e) {
-            e.printStackTrace();
-
-        }
+        rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
     }
 
     public void publishNewMessage(MsgQueue msgQueue) {
-        try {
-            rmqPublisher.publishToOutQueue(msgQueue, MQConfig.QUEUE);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        rmqPublisher.publishToOutQueue(msgQueue, MQConfig.QUEUE);
     }
 
     public StandardJsonResponse uploadSmsCsvFile(MultipartFile file, User user) {
