@@ -150,17 +150,27 @@ public class MsgShortcodeSetupService {
     }
 
     public StandardJsonResponse fetchDistinctResellerSenderNames(User user) {
+        return fetchDistinctResellerSenderNames(user, null, null);
+    }
+
+    /**
+     * Sender names mapped within the caller's scope, honouring drill-down: an account (own, or one a
+     * RESELLER/TOP user drilled into — validated by {@code resolveAccountScope}) sees only its own
+     * mappings; a reseller (own, or the one TOP drilled into) sees its accounts' mappings; only TOP
+     * with no drill-down sees every sender name on the platform.
+     */
+    public StandardJsonResponse fetchDistinctResellerSenderNames(User user, String resellerId, String accountId) {
         StandardJsonResponse response = new StandardJsonResponse();
         List<Object[]> rows = new ArrayList<>();
 
-        if (user.getLayer().equals(Layers.ACCOUNT)) {
-            rows = msgShortcodeSetupRepository.findDistinctSenderNames(null, user.getUsrAccId());
-        } else if (user.getLayer().equals(Layers.TOP)) {
-            rows = msgShortcodeSetupRepository.findDistinctSenderNames(null, null);
+        UUID accId = accountService.resolveAccountScope(user, accountId);
+        if (accId != null) {
+            rows = msgShortcodeSetupRepository.findDistinctSenderNames(null, accId);
         } else if (user.getLayer().equals(Layers.RESELLER)) {
             rows = msgShortcodeSetupRepository.findDistinctSenderNames(user.getUsrResellerId(), null);
-        } else {
-
+        } else if (user.getLayer().equals(Layers.TOP)) {
+            UUID rsId = TextUtils.isEmpty(resellerId) ? null : UUID.fromString(resellerId);
+            rows = msgShortcodeSetupRepository.findDistinctSenderNames(rsId, null);
         }
         List<SenderNameDto> msgQueues = toSenderNames(rows);
         response.setData("result", msgQueues, response);

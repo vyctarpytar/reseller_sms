@@ -524,14 +524,22 @@ export const groupSenderIdsByCode = (rows) => {
  * Tolerates plain strings too: the store is persisted to localStorage, so after a deploy a user can
  * still be holding the old string-only payload until the next fetch.
  */
-export const senderNameOptions = (rows) =>
-  (rows ?? []).map((row) =>
-    typeof row === "string"
-      ? { value: row, label: row }
-      : {
-          value: row?.shCode,
-          label: row?.shMsnProvider
-            ? `${row?.shCode} (${row?.shMsnProvider})`
-            : row?.shCode,
-        }
-  );
+// One option per sender name, with every network it is registered on in the label
+// ("MERIDIANBET (AIRTEL, SAFARICOM)"). The value is the bare name — that is what a send
+// carries, and routing picks the network per recipient — so a name registered on two
+// networks must not become two options: antd keys options by value, and the duplicate
+// React keys left stale rows behind that piled up on every refetch.
+export const senderNameOptions = (rows) => {
+  const networksByName = new Map();
+  for (const row of rows ?? []) {
+    const name = typeof row === "string" ? row : row?.shCode;
+    if (!name) continue;
+    if (!networksByName.has(name)) networksByName.set(name, new Set());
+    if (typeof row !== "string" && row?.shMsnProvider)
+      networksByName.get(name).add(row.shMsnProvider);
+  }
+  return [...networksByName].map(([name, networks]) => ({
+    value: name,
+    label: networks.size ? `${name} (${[...networks].sort().join(", ")})` : name,
+  }));
+};

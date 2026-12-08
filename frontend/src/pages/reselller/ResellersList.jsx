@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import InsideHeader from "../../components/InsideHeader";
 import svg23 from "../../assets/svg/svg23.svg";
 import svg25 from "../../assets/svg/svg25.svg";
@@ -10,7 +10,7 @@ import ResellerAddModal from "./ResellerAddModal";
 import { fetchReseller } from "../../features/reseller/resellerSlice";
 import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
-import { Dropdown, Skeleton } from "antd";
+import { Dropdown, Select, Skeleton } from "antd";
 import {
   addSpaces,
   cashConverter,
@@ -157,6 +157,34 @@ function ResellersList() {
   useEffect(() => {
     fetchResellerData();
   }, []);
+
+  // Deleted resellers are hidden unless asked for: the default view is every
+  // status except DELETED; picking a status (DELETED included) shows only it.
+  const NOT_DELETED = "__NOT_DELETED__";
+  const ALL = "__ALL__";
+  const [statusFilter, setStatusFilter] = useState(NOT_DELETED);
+
+  const statusOptions = useMemo(() => {
+    const statuses = [
+      ...new Set(
+        (resellerData || []).map((r) => r?.rsStatus).filter(Boolean)
+      ),
+    ].sort();
+    if (!statuses.includes("DELETED")) statuses.push("DELETED");
+    return [
+      { value: NOT_DELETED, label: "All except deleted" },
+      ...statuses.map((s) => ({ value: s, label: s })),
+      { value: ALL, label: "All (incl. deleted)" },
+    ];
+  }, [resellerData]);
+
+  const visibleResellers = useMemo(() => {
+    const list = resellerData || [];
+    if (statusFilter === ALL) return list;
+    if (statusFilter === NOT_DELETED)
+      return list.filter((r) => r?.rsStatus !== "DELETED");
+    return list.filter((r) => r?.rsStatus === statusFilter);
+  }, [resellerData, statusFilter]);
  
   return (
     <>
@@ -168,10 +196,21 @@ function ResellersList() {
         />
 
         <div className="lg:px-10 px-3">
-          <div className="mt-10 flex flex-col">
-            <div className="product_request_title !text-[31px]">Resellers</div>
-            <div className="product_sub  mt-[0.5rem]">
-              Use this page to create and manage your resellers.
+          <div className="mt-10 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-col">
+              <div className="product_request_title !text-[31px]">Resellers</div>
+              <div className="product_sub  mt-[0.5rem]">
+                Use this page to create and manage your resellers.
+              </div>
+            </div>
+            <div className="flex items-center gap-x-2">
+              <span className="product_sub">Status</span>
+              <Select
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={statusOptions}
+                className="min-w-[200px]"
+              />
             </div>
           </div>
 
@@ -179,9 +218,15 @@ function ResellersList() {
             <Skeleton />
           ) : (
             <div className="mt-[1rem] flex flex-shrink flex-wrap w-full gap-y-[1rem] gap-x-[1rem]">
-              {resellerData?.length > 0 &&
-                resellerData?.map((item) => (
+              {visibleResellers.length === 0 && (
+                <div className="product_sub">
+                  No resellers match this status.
+                </div>
+              )}
+              {visibleResellers.length > 0 &&
+                visibleResellers.map((item) => (
                   <div
+                    key={item?.rsId}
                     onClick={() => handleEnterReseller(item)}
                     className="cursor-pointer"
                   >
@@ -215,10 +260,18 @@ function ResellersList() {
                             <div className="reseller_card_sub_title">
                               Wallet: {cashConverter(item?.rsWalletBalance)}
                             </div>
+                            <div className="reseller_card_sub_title">
+                              Active accounts:{" "}
+                              {numberWithCommas(item?.rsActiveAccounts ?? 0)}
+                            </div>
                           </div>
                         </div>
 
                         {item?.rsStatus != "DELETED" && (
+                          // The menu renders in a portal, but React still bubbles its
+                          // clicks through the component tree to the card's onClick —
+                          // stop them here so Edit/Delete/Disable don't also drill in.
+                          <span onClick={(e) => e.stopPropagation()}>
                           <Dropdown
                             overlayStyle={{ width: "250px" }}
                             trigger={["click"]}
@@ -234,6 +287,7 @@ function ResellersList() {
                               <img src={svg27} alt="svg27" />
                             </button>
                           </Dropdown>
+                          </span>
                         )}
                       </div>
 

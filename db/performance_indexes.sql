@@ -50,10 +50,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_mqa_pending_callbacks
     WHERE msg_callback_url IS NOT NULL AND msg_client_delivery_status = 'PENDING';
 
 
--- Airtel-number learning (AiretelService.rememberAirtelNumber -> existsDeliveredToTerminal):
--- after an Airtel send we ask whether the recipient has ever been DeliveredToTerminal
--- before recording it as an Airtel number. Partial index — only terminal-success rows,
--- which is exactly the predicate — keeps it small and avoids a seq-scan per send.
+-- Airtel-number learning (AiretelService.recordDeliveryImpossible -> existsDeliveredBySafaricom,
+-- and the boot sweep AirtelNumberRepository.deleteSafaricomDelivered): on a Safaricom
+-- DeliveryImpossible DLR we ask whether Safaricom has ever DeliveredToTerminal to the recipient
+-- before recording it as an Airtel number. Partial index — only terminal-success rows, which is
+-- exactly the predicate — keeps it small and avoids a seq-scan of the arc per DLR.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_mqa_delivered_msisdn
     ON msg.message_queue_arc (msg_sub_mobile_no)
     WHERE msg_status = 'DeliveredToTerminal';

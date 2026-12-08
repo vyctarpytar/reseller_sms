@@ -63,9 +63,11 @@ public class MsgShortCodeSetUpController {
     }
 
     @GetMapping("distinct-sender-names")
-    public StandardJsonResponse fetchDistinctSenderNames(HttpServletRequest request) {
+    public StandardJsonResponse fetchDistinctSenderNames(HttpServletRequest request,
+                                                         @RequestParam(required = false) String reseller_id,
+                                                         @RequestParam(required = false) String account_id) {
         var auth = userService.getCurrentUser(request);
-        return msgShortcodeSetupService.fetchDistinctResellerSenderNames(auth);
+        return msgShortcodeSetupService.fetchDistinctResellerSenderNames(auth, reseller_id, account_id);
     }
 
     @GetMapping("distinct-status")

@@ -148,13 +148,18 @@ public class ResellerService {
         return resp;
     }
 
-    /** Populates each reseller's transient cash-wallet balance (KES) in one query; 0 when no wallet yet. */
+    /**
+     * Populates each reseller's transient cash-wallet balance (KES; 0 when no wallet yet) and active-account
+     * count, one query each.
+     */
     private void attachWalletBalances(List<Reseller> resellers) {
         if (resellers.isEmpty()) return;
         List<UUID> ids = resellers.stream().map(Reseller::getRsId).toList();
         var balances = walletService.availableBalancesByOwner(ids);
+        var activeAccounts = accountService.activeAccountCountsByReseller(ids);
         for (Reseller reseller : resellers) {
             reseller.setRsWalletBalance(balances.getOrDefault(reseller.getRsId(), BigDecimal.ZERO));
+            reseller.setRsActiveAccounts(activeAccounts.getOrDefault(reseller.getRsId(), 0L));
         }
     }
 

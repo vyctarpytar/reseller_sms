@@ -88,6 +88,10 @@ public class Reseller {
     @Transient
     private BigDecimal rsWalletBalance;
 
+    /** Number of this reseller's ACTIVE accounts (null status counts as active) — populated on listing. */
+    @Transient
+    private Long rsActiveAccounts;
+
     // Deletion tracking fields
     private LocalDateTime rsDeletedDate;
     private String rsDeletedByName;

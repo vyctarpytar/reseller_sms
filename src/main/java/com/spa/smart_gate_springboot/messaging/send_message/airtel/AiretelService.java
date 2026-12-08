@@ -75,6 +75,12 @@ public class AiretelService {
         String normalized = normalizeMsisdn(msisdn);
         try {
             if (airtelNumberRepository.existsByAnNumber(normalized)) return;
+            // Safaricom also says DeliveryImpossible for its own subscribers (phone off past validity,
+            // inactive SIM, DND). If it has ever delivered to this number, it is one of those.
+            if (arcRepository.existsDeliveredBySafaricom(equivalentForms(normalized))) {
+                log.debug("Not recording {} as Airtel — Safaricom has delivered to it before", normalized);
+                return;
+            }
             airtelNumberRepository.save(AirtelNumber.builder()
                     .anNumber(normalized)
                     .anReason(DELIVERY_IMPOSSIBLE)
@@ -87,8 +93,10 @@ public class AiretelService {
     }
 
     /**
-     * Clear rows learned under the old rule (every recipient of an Airtel send, which swept in Safaricom
-     * numbers). Idempotent — only rows without {@code an_reason} go — and never blocks startup.
+     * Clear rows that are not Airtel numbers: those learned under the old rule (every recipient of an
+     * Airtel send — no {@code an_reason}), and those recorded from a {@code DeliveryImpossible} for a
+     * number Safaricom has delivered to before. Idempotent; each sweep fails on its own and never blocks
+     * startup.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void purgeLegacyAirtelNumbers() {
@@ -100,6 +108,21 @@ public class AiretelService {
         } catch (Exception e) {
             log.error("[AIRTEL] legacy airtel_numbers purge failed — old rows may still route to Airtel", e);
         }
+        try {
+            int deleted = airtelNumberRepository.deleteSafaricomDelivered();
+            if (deleted > 0) {
+                log.info("[AIRTEL] removed {} airtel_numbers row(s) that Safaricom has delivered to", deleted);
+            }
+        } catch (Exception e) {
+            log.error("[AIRTEL] Safaricom-delivered airtel_numbers purge failed — they may still route to Airtel", e);
+        }
+    }
+
+    /** 254XXXXXXXXX plus the other shapes a recipient may have been stored in (0…, +254…, bare 9 digits). */
+    private static List<String> equivalentForms(String normalized) {
+        if (!normalized.startsWith("254") || normalized.length() <= 3) return List.of(normalized);
+        String local = normalized.substring(3);
+        return List.of(normalized, "+" + normalized, "0" + local, local);
     }
 
     private String normalizeMsisdn(String msisdn) {

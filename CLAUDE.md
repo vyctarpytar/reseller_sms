@@ -91,6 +91,13 @@ only (`menu`, `blacklist`, `management/**` which is role-gated, `auth/logout`). 
    (`ShortCodeService.backfillMsnProvider` / `dropLegacySenderIdUniques`) — `ddl-auto: update` only
    ever ADDS constraints, so without that sweep the old ones survive and still reject the second
    network. No manual DB step in any environment. (An Infobip Java client is also a dependency under `messaging`.)
+   **Which recipients go to Airtel** is `msg.airtel_numbers`: a number is recorded only when Safaricom's
+   DLR is `DeliveryImpossible` **and** Safaricom has never `DeliveredToTerminal` to it. Safaricom says
+   `DeliveryImpossible` for its own subscribers too (phone off, inactive SIM, DND), so the status alone
+   is not proof of Airtel. "Delivered by Safaricom" excludes rows sent through the Airtel gateway
+   (`msg_sender_level = 'SWITCHPORT'`); that gateway also carries Safaricom traffic, so sending through
+   it never records a number. A boot sweep (`AiretelService.purgeLegacyAirtelNumbers`) deletes rows
+   that break this rule.
 4. **Delivery reports**: carriers POST to `/api/v2/public/dlr` (`IncomingController`), which republishes
    to a DLR queue consumed by `SafDlrService`, which updates `message_queue_arc` by `msg_code`+msisdn.
 5. **Client callbacks**: for API-originated sends with a `msgCallbackUrl`, the `crons` package

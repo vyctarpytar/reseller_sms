@@ -15,6 +15,16 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     List<Account> findByAccResellerId(UUID resellerId);
 
+    /** [resellerId, count] of accounts that are ACTIVE (a null status counts as ACTIVE) per reseller. */
+    @Query("""
+            select a.accResellerId, count(a) from jsc_accounts a
+            where a.accResellerId in :resellerIds
+              and (a.accStatus = :active or a.accStatus is null)
+            group by a.accResellerId
+            """)
+    List<Object[]> countActiveByResellerIds(@Param("resellerIds") java.util.Collection<UUID> resellerIds,
+                                            @Param("active") AcStatus active);
+
     List<Account> findByAccCreatedBy(UUID usrId);
 
 

@@ -247,6 +247,16 @@ public class AccountService {
         return resp;
     }
 
+    /** Active-account count per reseller id, in one query; resellers with none are absent from the map. */
+    public java.util.Map<UUID, Long> activeAccountCountsByReseller(java.util.Collection<UUID> resellerIds) {
+        java.util.Map<UUID, Long> counts = new java.util.HashMap<>();
+        if (resellerIds == null || resellerIds.isEmpty()) return counts;
+        for (Object[] row : accountRepository.countActiveByResellerIds(resellerIds, AcStatus.ACTIVE)) {
+            counts.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
     public List<Account> findByAccResellerId(UUID rsId) {
         return accountRepository.findAllByAccResellerId(rsId);
     }
