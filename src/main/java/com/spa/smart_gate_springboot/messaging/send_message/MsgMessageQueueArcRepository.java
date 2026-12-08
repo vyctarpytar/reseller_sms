@@ -19,9 +19,9 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
              SELECT * FROM msg.message_queue_arc
              WHERE 1=1 and (case when   cast(:msgAccId as UUID) is not null then  msg_acc_id =  cast(:msgAccId as UUID)  else 1=1 end )
                    AND (case when cast ( :msgGrpId as UUID) IS not NULL then   msg_group_id = cast ( :msgGrpId as UUID)  else 1=1 end)
-             AND ( case when   cast ( :msgCreatedDate as DATE)   is not null then cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) else 1=1 end )
+             AND ( case when   cast ( :msgCreatedDate as DATE)   is not null then (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) else 1=1 end )
              AND ( case when   cast ( :msgDateFrom as DATE)   is not null and  cast ( :msgDateTo as DATE)   is not null  
-                             then cast(msg_created_date as date) >= cast(  :msgDateFrom as Date) and  cast(msg_created_date as date) <= cast(  :msgDateTo as Date)  else 1=1 end )
+                             then (msg_created_date >= cast(:msgDateFrom as date) and msg_created_date < cast(:msgDateTo as date) + 1)  else 1=1 end )
             AND (case when :msgStatus IS not  NULL then  msg_status = :msgStatus else 1=1 end )
             AND ( cast(:msgStatusCsv as text) IS NULL OR msg_status = ANY(string_to_array(:msgStatusCsv, ',')) )
             AND (case when :msgMessage IS not  NULL then  msg_message ilike :msgMessage else 1=1 end )
@@ -57,8 +57,8 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                         WHERE 1=1 and (case when cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
             
                           and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                 else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) end )
+                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
                         AND (case when :msgStatus IS NOT  NULL then  msg_status = :msgStatus else 1=1 end )
                          and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
@@ -74,8 +74,8 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                         FROM msg.message_queue_arc
                          WHERE 1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
                             and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                 else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) end )
+                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
                         AND (case when :msgStatus IS NOT  NULL then  msg_status = :msgStatus else 1=1 end )
                          and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
@@ -100,7 +100,7 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
             WHERE msg_callback_url IS NOT NULL
               AND msg_client_delivery_status = 'PENDING'
               AND msg_delivered_date IS NOT NULL
-              AND cast(msg_created_date as date) >= :createdOnOrAfter
+              AND msg_created_date >= cast(:createdOnOrAfter as date)
               AND (msg_last_callback_attempt IS NULL OR msg_last_callback_attempt <= :retryBefore)
             ORDER BY msg_last_callback_attempt ASC NULLS FIRST
             """, nativeQuery = true)
@@ -124,7 +124,7 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
               AND msg_delivered_date IS NULL
               AND msg_status IN (:statuses)
               AND msg_created_date <= :stuckBefore
-              AND cast(msg_created_date as date) >= :createdOnOrAfter
+              AND msg_created_date >= cast(:createdOnOrAfter as date)
               AND (msg_last_callback_attempt IS NULL OR msg_last_callback_attempt <= :retryBefore)
             ORDER BY msg_last_callback_attempt ASC NULLS FIRST
             """, nativeQuery = true)
@@ -266,7 +266,7 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
             select   * from msg.message_queue_arc
             where msg_status = 'SENT'
              and cast(extract(hour from msg_created_date) as integer) <= :maxCreatedHour
-            and cast(msg_created_date as date) = :today
+            and (msg_created_date >= cast(:today as date) and msg_created_date < cast(:today as date) + 1)
             and msg_error_desc ilike '%Request processed successfully%'
             and COALESCE(msg_sent_retried,FALSE) = false
             """, nativeQuery = true)

@@ -19,8 +19,8 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
                         FROM msg.message_queue_arc
                          WHERE 1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
                             and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                 else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) end )
+                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
                         AND (case when :msgStatus IS NOT  NULL then  msg_status = :msgStatus else 1=1 end )
                          and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
@@ -41,8 +41,8 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
             FROM msg.message_queue_arc
             WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
             and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                 else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date)  end )
+                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1)  end )
               AND msg_status NOT IN ('PENDING_CREDIT', 'PENDING_ENROUTE', 'PENDING_PROCESSING',
                                      'PROCESSING', 'Processing', 'OUTCRED', 'SENTERR', 'SYSTERR')
              and (case when cast(:msgSalesUserId as UUID) is not null then
@@ -54,8 +54,8 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
             with y as (select count(*)  FROM msg.message_queue_arc
                         WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
                         and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                                          cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                             else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date)  end )
+                                          (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                             else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1)  end )
                           AND msg_status NOT IN ('PENDING_CREDIT', 'PENDING_ENROUTE', 'PENDING_PROCESSING',
                                                  'PROCESSING', 'Processing', 'OUTCRED', 'SENTERR', 'SYSTERR')
                          and (case when cast(:msgSalesUserId as UUID) is not null then
@@ -75,8 +75,8 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
             FROM msg.message_queue_arc
             WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
               and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                 else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) end )
+                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
              and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
                           and (case when cast(:msgResellerId as uuid) is not null then
@@ -86,8 +86,8 @@ public interface ReportRepository extends JpaRepository<MsgMessageQueueArc, UUID
             select count(*) from    msg.message_queue_arc
                         WHERE  1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
                           and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                                          cast(msg_created_date as date) between cast(  :msgCreatedFromDate as Date) and  cast(  :msgCreatedToDate as Date)
-                                             else  cast(msg_created_date as date) = cast(  :msgCreatedDate as Date) end )
+                                          (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
+                                             else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
              and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
                           and (case when cast(:msgResellerId as uuid) is not null then
