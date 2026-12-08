@@ -319,6 +319,13 @@ public class QueueMsgService {
     }
 
 
+    /** Most rows one Excel export may carry (sms.export.max-rows). Narrow the date range for more. */
+    @org.springframework.beans.factory.annotation.Value("${sms.export.max-rows:200000}")
+    private int maxExportRows;
+
+    // No transaction: under the class-level one every exported entity stayed in a single persistence
+    // context for the whole export (5M rows by default) on a ~2.5 GB heap. Each page is now its own read.
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public byte[] downloadMsgExcell(FilterDto filterDto, User user) {
         // Use SXSSFWorkbook for better memory management with large datasets
         try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) { // keep 100 rows in memory, exceeding rows will be flushed to disk
@@ -328,7 +335,7 @@ public class QueueMsgService {
             if (filterDto.getMsgCreatedDate() == null && filterDto.getMsgCreatedFrom() == null) {
                 filterDto.setMsgCreatedDate(AppTime.nowDate());
             }
-            if (filterDto.getLimit() == 0) filterDto.setLimit(5_000_000); // Use underscore for better readability
+            if (filterDto.getLimit() <= 0 || filterDto.getLimit() > maxExportRows) filterDto.setLimit(maxExportRows);
             filterDto.setSortColumn("msg_created_date");
 
             // Optimize query by setting appropriate pagination
@@ -348,9 +355,11 @@ public class QueueMsgService {
 
             // Process data in batches
             while (hasMore && totalProcessed < filterDto.getLimit()) {
+                // Fixed page size so page N really starts at N*pageSize (shrinking the last page's size
+                // shifted its offset); rows past the limit are dropped below.
                 Pageable pageable = PageRequest.of(
                         totalProcessed / pageSize,
-                        Math.min(pageSize, filterDto.getLimit() - totalProcessed),
+                        pageSize,
                         Sort.by(filterDto.getSortColumn()).descending()
                 );
 
@@ -376,6 +385,9 @@ public class QueueMsgService {
                 }
 
                 // Process current batch
+                if (batch.size() > filterDto.getLimit() - totalProcessed) {
+                    batch = new ArrayList<>(batch.subList(0, filterDto.getLimit() - totalProcessed));
+                }
                 for (MsgMessageQueueArc m : batch) {
                     Row row = sheet.createRow(currentRow++);
                     addDataRow(row, m, dateCellStyle);
