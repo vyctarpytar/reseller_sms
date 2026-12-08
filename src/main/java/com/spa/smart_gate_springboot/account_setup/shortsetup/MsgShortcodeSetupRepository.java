@@ -76,6 +76,11 @@ public interface MsgShortcodeSetupRepository extends JpaRepository<MsgShortcodeS
      * Every network variant of one sender ID mapped to an account. Returns a list, not an Optional:
      * the same name can be mapped on both Safaricom and Airtel, and an Optional query would throw
      * {@code IncorrectResultSizeDataAccessException} the moment that happens.
+     *
+     * <p>Matched ignoring case ({@code upper(sh_code) = upper(:shCode)}): SMPP clients send whatever
+     * casing they typed as {@code source_addr} (e.g. {@code Directpay} for the registered
+     * {@code DirectPay}), and an exact match failed every such send with SEND_EXCEPTION. The row's own
+     * {@code sh_code} is what goes to the carrier, so the registered casing is still what is sent.
      */
-    List<MsgShortcodeSetup> findByShCodeAndShAccId(String shCode, UUID shAccId);
+    List<MsgShortcodeSetup> findByShCodeIgnoreCaseAndShAccId(String shCode, UUID shAccId);
 }

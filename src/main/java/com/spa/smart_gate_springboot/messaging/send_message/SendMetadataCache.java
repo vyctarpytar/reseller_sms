@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -128,9 +129,11 @@ public class SendMetadataCache {
     /**
      * Sender-ID setup for (code, account). Throws exactly as the underlying lookup does when the sender
      * is not mapped — and because the loader threw, nothing is cached, so mapping it takes effect at once.
+     * Keyed on the lower-cased name: the lookup ignores case, so {@code Directpay} and {@code DirectPay}
+     * are the same sender and share one entry.
      */
     public SenderMeta sender(String shCode, UUID accId) {
-        return senders.get(shCode + "|" + accId, key -> {
+        return senders.get(shCode.toLowerCase(Locale.ROOT) + "|" + accId, key -> {
             MsgShortcodeSetup setup = msgShortcodeSetupService.findByShCodeAndShAccId(shCode, accId);
             return new SenderMeta(setup.getShCode(), setup.getShSenderType());
         });

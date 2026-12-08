@@ -160,14 +160,25 @@ public class SmsDispatchService {
      * own HTTP-level outcome (SENT / ERROR) in the DB; this only guards the transport-level throw
      * (timeout, token failure) by marking the arc ERROR so the retry cron re-drives it. Never throws —
      * a send failure must not abort the caller (consumer ack / cron batch loop).
+     *
+     * <p>The reason is kept in two places: the full stack trace in the log, and
+     * {@code SEND_EXCEPTION: <type>: <message>} in {@code msg_status_desc} (a {@code text} column), so the
+     * cause is visible from the DB/portal without grepping the log.
      */
     public void dispatchSend(MsgMessageQueueArc arc) {
         try {
             safBulkService.sendArcSms(arc);
         } catch (Exception e) {
-            log.error("[SMS] carrier send threw for msgCode {} (dedup {}): {}",
-                    arc.getMsgCode(), arc.getMsgDedupKey(), e.getMessage());
-            arcRepo.updateInitialReceiveNote("ERROR", 0, List.of(arc.getMsgCode()), "SEND_EXCEPTION");
+            log.error("[SMS] carrier send threw for msgCode {} (dedup {}, sender {}, acc {})",
+                    arc.getMsgCode(), arc.getMsgDedupKey(), arc.getMsgSenderIdName(), arc.getMsgAccId(), e);
+            arcRepo.updateInitialReceiveNote("ERROR", 0, List.of(arc.getMsgCode()), sendExceptionReason(e));
         }
+    }
+
+    /** {@code SEND_EXCEPTION: SocketTimeoutException: timeout} — the type too, since some messages are null. */
+    static String sendExceptionReason(Exception e) {
+        String message = e.getMessage();
+        return "SEND_EXCEPTION: " + e.getClass().getSimpleName()
+                + (message == null || message.isBlank() ? "" : ": " + message.strip());
     }
 }

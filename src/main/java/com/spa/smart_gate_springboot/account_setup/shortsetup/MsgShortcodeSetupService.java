@@ -68,9 +68,11 @@ public class MsgShortcodeSetupService {
      * The setup row the Safaricom senders read the sender type / package from. A name mapped on more
      * than one network yields several rows, so prefer the Safaricom one — these callers are the
      * SDP/Daraja path, and picking e.g. the Airtel row would read the wrong package.
+     *
+     * <p>The sender name is matched ignoring case — see the repository method.
      */
     public MsgShortcodeSetup findByShCodeAndShAccId(String shCode, UUID shAccId) {
-        List<MsgShortcodeSetup> setups = this.msgShortcodeSetupRepository.findByShCodeAndShAccId(shCode, shAccId);
+        List<MsgShortcodeSetup> setups = this.msgShortcodeSetupRepository.findByShCodeIgnoreCaseAndShAccId(shCode, shAccId);
         return setups.stream()
                 .filter(s -> s.getShMsnProvider() == null || s.getShMsnProvider() == MsnProvider.SAFARICOM)
                 .findFirst()
