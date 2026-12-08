@@ -56,9 +56,8 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                         FROM msg.message_queue_arc
                         WHERE 1=1 and (case when cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
             
-                          and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
-                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
+                          and  (msg_created_date >= coalesce(cast(:msgCreatedFromDate as date), cast(:msgCreatedDate as date))
+                 and msg_created_date < (case when cast(:msgCreatedFromDate as date) is not null then cast(:msgCreatedToDate as date) else cast(:msgCreatedDate as date) end) + 1)
                         AND (case when :msgStatus IS NOT  NULL then  msg_status = :msgStatus else 1=1 end )
                          and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
@@ -73,9 +72,8 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
             SELECT  msg_status,cast( count(*) as int ) as msg_count
                         FROM msg.message_queue_arc
                          WHERE 1=1 and (case when  cast(:msgAccId as UUID) is not null then  msg_acc_id = :msgAccId else 1=1 end )
-                            and  ( case when   cast ( :msgCreatedFromDate as DATE)   is not null then
-                              (msg_created_date >= cast(:msgCreatedFromDate as date) and msg_created_date < cast(:msgCreatedToDate as date) + 1)
-                                 else  (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) end )
+                            and  (msg_created_date >= coalesce(cast(:msgCreatedFromDate as date), cast(:msgCreatedDate as date))
+                 and msg_created_date < (case when cast(:msgCreatedFromDate as date) is not null then cast(:msgCreatedToDate as date) else cast(:msgCreatedDate as date) end) + 1)
                         AND (case when :msgStatus IS NOT  NULL then  msg_status = :msgStatus else 1=1 end )
                          and (case when cast(:msgSalesUserId as UUID) is not null then
                              exists(select 1 from js_core.jsc_accounts where acc_created_by = :msgSalesUserId and msg_acc_id = acc_id) else 1=1 end )
