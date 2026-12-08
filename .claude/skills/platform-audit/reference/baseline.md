@@ -31,6 +31,10 @@ chase it.
   `idx_grp_members_group`. Duplicates `ix_mqa_dedup_key`, `message_queue_arc_msg_id_idx`,
   `..._msg_acc_id_idx` and `..._msg_code_msg_sub_mobile_no_idx` were dropped. Don't re-add them.
 - **Backups**: `/opt/backups/inbound_dlr_2026-12-08.dump` (the 1.48M rows purged that day).
+- **Firewall** (ufw, since 2026-12-08): allow 22, 80, 443, 2775 (+ "Nginx Full") only. Postgres,
+  RabbitMQ, Redis, Erlang and 8443 are localhost-only: carriers and M-PESA reach the app through nginx.
+- **Credentials** rotated 2026-12-08 (DB `synqadmin`, RabbitMQ `synqadminuser`, Redis `requirepass`, JWT
+  key). RabbitMQ `guest` was deleted. Only `synqadmin`/`synqadminuser` from 127.0.0.1 should appear.
 
 ## App design that must hold (regressions are findings)
 
@@ -63,8 +67,9 @@ dashboard date queries 0.11 s · reports 2–3 ms · arc 1.94M rows (2.7 GB) · 
 
 ## Known open items (not yet fixed: confirm with the user before re-raising)
 
-- **Firewall inactive**; Postgres 5432, RabbitMQ 5672/15672 and Erlang 25672/4369 reachable from the
-  internet. Passwords committed before 2026-08-28 are in git history and need rotating.
+- `SAF_SDP_PASSWORD`/`SAF_REST_PASSWORD` are in git history; only Safaricom can change them.
+- `/opt/apps/java_pid2965837.hprof` (1.3 GB heap dump, 2026-09-05) holds SMS content and old
+  credentials. Delete once the user confirms.
 - CSV upload sends no sender ID, so its messages fail in the consumer.
 - `api/v2/account/filter` fails with "smallint = character varying" on some filters.
 - 13 active API keys past expiry. Expiry is logged but not enforced, by decision.

@@ -118,8 +118,11 @@ Secrets (`DB_PASSWORD`, `RABBITMQ_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET_KEY`,
 `/opt/apps/sms-app.env` (single-quoted, because systemd treats `#` as a comment) plus a drop-in. Locally
 they come from the gitignored `application-dev.properties`. To add one: placeholder, `printf` line in
 the "Push secrets" step, `envs:`/`env:`, `gh secret set`, dev properties. `deploy.yml` ignores its own
-path, so use `gh workflow run deploy.yml` for workflow-only changes. Passwords committed before
-2026-08-28 are burned (still in git history) and must be rotated.
+path, so use `gh workflow run deploy.yml` for workflow-only changes. DB, RabbitMQ, Redis and JWT were
+rotated on 2026-12-08. DB/RabbitMQ/Redis are shared with the gateway, so a rotation changes the server
+user, both `/opt/apps/*.env` files and the GitHub secret in **both** repos, then restarts both apps (a JWT
+change logs everyone out). `SAF_SDP_PASSWORD`/`SAF_REST_PASSWORD` are still in git history and can only
+be changed at Safaricom.
 
 ## Ops
 
