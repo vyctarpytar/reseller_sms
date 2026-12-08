@@ -81,7 +81,9 @@ public class JwtService {
 
     private String buildToken(Map<String, Object> extraClaims, User userDetails, long expiration) {
         LocalDateTime now = AppTime.now();
-        LocalDateTime expirationTime = now.plusSeconds(expiration);
+        // The expiration properties are MILLISECONDS (application.security.jwt.*). This used plusSeconds,
+        // so the "2h" access token lived ~83 days and the "7d" refresh token ~19 years.
+        LocalDateTime expirationTime = now.plus(java.time.Duration.ofMillis(expiration));
 
         Date issuedAt = Date.from(now.atZone(AppTime.ZONE).toInstant());
         Date expirationDate = Date.from(expirationTime.atZone(AppTime.ZONE).toInstant());
