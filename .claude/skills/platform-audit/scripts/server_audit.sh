@@ -10,7 +10,7 @@ GW_LOG=/opt/logs/sms_smmp_gateway-0.0.1-SNAPSHOT.log
 
 sec "HOST";   hostnamectl 2>/dev/null | grep -E 'Operating|Kernel|Virtual'; uptime
 sec "CPU";    nproc; cat /proc/loadavg; vmstat 1 5 | tail -4
-sec "MEMORY"; free -m; swapon --show; echo "(no swap = OOM kill, not slowdown)"
+sec "MEMORY"; free -m; swapon --show; sysctl vm.swappiness; echo "(expect /swapfile 4G, swappiness 10; heavy swap use = RAM is short)"
 sec "DISK";   df -hT -x tmpfs -x devtmpfs | grep -v loop; (command -v iostat >/dev/null && iostat -xm 1 3 | tail -8) || echo "iostat missing"
 sec "OOM (30d)"; sudo -n journalctl -k --since -30d --no-pager 2>/dev/null | grep -icE 'out of memory|oom-kill'
 sec "TOP RSS"; ps -eo pid,rss,pcpu,etime,args --sort=-rss | head -8 | cut -c1-160

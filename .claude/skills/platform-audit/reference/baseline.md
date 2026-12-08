@@ -4,7 +4,8 @@ Update this file at the end of every audit. Anything that differs on prod is a f
 
 ## Box
 
-One Contabo VM: 4 vCPU, 7.8 GB RAM, **no swap** (over-commit = OOM kill). Postgres 16, RabbitMQ,
+One Contabo VM: 4 vCPU, 7.8 GB RAM, 4 GB `/swapfile` (in fstab, `vm.swappiness=10` in
+`/etc/sysctl.d/99-synq-swap.conf`): a safety net against OOM kills, not working memory. Postgres 16, RabbitMQ,
 Redis, nginx, the backend JVM (`sms-app`) and the SMPP gateway JVM (`smmp-app`) all share it.
 Design principle: **bounded concurrency**, meaning capped pools and hard timeouts everywhere. The send
 path is network-bound, so its threads hold no DB connection while they wait on the carrier.
@@ -31,6 +32,8 @@ chase it.
   `idx_grp_members_group`. Duplicates `ix_mqa_dedup_key`, `message_queue_arc_msg_id_idx`,
   `..._msg_acc_id_idx` and `..._msg_code_msg_sub_mobile_no_idx` were dropped. Don't re-add them.
 - **Backups**: `/opt/backups/inbound_dlr_2026-12-08.dump` (the 1.48M rows purged that day).
+- **Postgres access** (2026-12-08): `listen_addresses=localhost`; pg_hba allows the socket by `peer`
+  and TCP from 127.0.0.1/::1 only. The old first-line `local all all trust` is commented out; don't restore it.
 - **Firewall** (ufw, since 2026-12-08): allow 22, 80, 443, 2775 (+ "Nginx Full") only. Postgres,
   RabbitMQ, Redis, Erlang and 8443 are localhost-only: carriers and M-PESA reach the app through nginx.
 - **Credentials** rotated 2026-12-08 (DB `synqadmin`, RabbitMQ `synqadminuser`, Redis `requirepass`, JWT
@@ -68,6 +71,8 @@ dashboard date queries 0.11 s · reports 2–3 ms · arc 1.94M rows (2.7 GB) · 
 ## Known open items (not yet fixed: confirm with the user before re-raising)
 
 - `SAF_SDP_PASSWORD`/`SAF_REST_PASSWORD` are in git history; only Safaricom can change them.
+- RabbitMQ (5672/15672/25672, epmd 4369) and the backend (8443) still listen on all interfaces;
+  only ufw keeps them private. Binding them to 127.0.0.1 needs a RabbitMQ restart / `server.address`.
 - `/opt/apps/java_pid2965837.hprof` (1.3 GB heap dump, 2026-09-05) holds SMS content and old
   credentials. Delete once the user confirms.
 - CSV upload sends no sender ID, so its messages fail in the consumer.

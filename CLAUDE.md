@@ -126,7 +126,7 @@ be changed at Safaricom.
 
 ## Ops
 
-Prod is one 4-core, 8 GB VM (no swap) running Postgres, RabbitMQ, Redis and both JVMs. For audits,
+Prod is one 4-core, 8 GB VM (4 GB swapfile, swappiness 10) running Postgres, RabbitMQ, Redis and both JVMs. For audits,
 capacity work or "why is X slow", use the **`platform-audit` skill**
 ([.claude/skills/platform-audit](.claude/skills/platform-audit/SKILL.md)); its `reference/baseline.md`
 is the record of how prod is meant to be configured. **Restart Postgres only with `sms-app` and

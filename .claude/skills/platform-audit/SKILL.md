@@ -42,7 +42,7 @@ Read it against the thresholds:
 | Signal | Healthy | Investigate |
 |---|---|---|
 | `pending_restart` | all `f` | any `t`: a setting was changed but never took effect |
-| Swap / OOM | none / 0 | any OOM kill |
+| Swap / OOM | 4 GB, near 0 used / 0 kills | swap used > 1 GB (RAM is short) or any OOM kill |
 | Queue `messages` | ~0, consumers > 0 | backlog growing, or 0 consumers |
 | `avg_batch` (Safaricom) | rises toward 50 under load | stays ~1 while a queue has a backlog |
 | `carrierMs` p95 | < 1 s | > 2 s: carrier-bound, ask Safaricom for the TPS limit |
