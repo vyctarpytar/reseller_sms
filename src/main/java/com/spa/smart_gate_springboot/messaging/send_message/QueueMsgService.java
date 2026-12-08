@@ -42,7 +42,9 @@ import java.net.UnknownHostException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 @Service
@@ -292,27 +294,67 @@ public class QueueMsgService {
     }
 
 
+    /**
+     * Accounts with a top-up resend running right now. The method is {@code @Async} and the credit cron
+     * calls it every minute; a backlog of thousands takes far longer than that to send, so without this
+     * guard overlapping runs read the same PENDING_CREDIT rows and could debit and send one twice.
+     */
+    private final Set<UUID> creditResendInFlight = ConcurrentHashMap.newKeySet();
+
     @Async
     public void resendPendingSMSAccountCredit(UUID accId) {
-        int batchSize = 500;
-        int pageNumber = 0;
-        boolean hasMore = true;
+        if (!creditResendInFlight.add(accId)) {
+            log.info("Pending-credit resend already running for account {} — skipping this trigger", accId);
+            return;
+        }
+        try {
+            resendPendingCredit(accId);
+        } finally {
+            creditResendInFlight.remove(accId);
+        }
+    }
 
-        while (hasMore) {
-            Pageable pageable = PageRequest.of(pageNumber, batchSize);
-            Page<MsgMessageQueueArc> pendingPage = arcRepository.getMsgPendingCreditForAccountPaginated(
-                    accId, "PENDING_CREDIT", LocalDate.now().minusDays(3), pageable);
-            
-            List<MsgMessageQueueArc> pending = pendingPage.getContent();
-            log.info("Resending  {}/{}  pending SMS credit for account {}",pending.size(), pendingPage.getNumber(), accId);
-            
-            // In-place top-up resend: debit the existing PENDING_CREDIT arc and, if now funded, send it.
-            // No delete + republish (which destroyed the archive row, re-inserted, and re-debited); the arc
-            // is the source of truth. debitAndResend leaves it pending if credit still can't cover it.
-            pending.forEach(smsDispatchService::debitAndResend);
-            
-            hasMore = pendingPage.hasNext();
-            pageNumber++;
+    /**
+     * In-place top-up resend: debit each PENDING_CREDIT arc and, if funded, send it (no delete +
+     * republish; the arc is the source of truth). Oldest first, always reading from the head — a sent
+     * arc leaves PENDING_CREDIT, so the next read returns the next rows. The old offset paging skipped
+     * a page of 500 for every page it sent.
+     *
+     * <p>Stops when the account runs out ({@code NO_CREDIT}: the rest stays pending for the next
+     * top-up or cron tick) or when a whole batch sends nothing (only un-resendable rows left at the
+     * head), so it can never spin on the same rows.
+     */
+    private void resendPendingCredit(UUID accId) {
+        final int batchSize = 500;
+        LocalDate createdAfter = AppTime.today().minusDays(3);
+        int sent = 0;
+        while (true) {
+            List<MsgMessageQueueArc> pending = arcRepository.findOldestPendingCredit(
+                    accId, "PENDING_CREDIT", createdAfter, batchSize);
+            if (pending.isEmpty()) {
+                break;
+            }
+            int sentThisBatch = 0;
+            boolean outOfCredit = false;
+            for (MsgMessageQueueArc arc : pending) {
+                SmsDispatchService.CreditResend outcome = smsDispatchService.debitAndResend(arc);
+                if (outcome == SmsDispatchService.CreditResend.SENT) {
+                    sentThisBatch++;
+                } else if (outcome == SmsDispatchService.CreditResend.NO_CREDIT) {
+                    outOfCredit = true;
+                    break;
+                }
+            }
+            sent += sentThisBatch;
+            if (outOfCredit || sentThisBatch == 0 || pending.size() < batchSize) {
+                if (outOfCredit) {
+                    log.info("Pending-credit resend for account {}: credit exhausted after {} message(s)", accId, sent);
+                }
+                break;
+            }
+        }
+        if (sent > 0) {
+            log.info("Pending-credit resend for account {}: {} message(s) debited and sent", accId, sent);
         }
     }
 

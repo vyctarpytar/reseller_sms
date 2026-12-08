@@ -143,15 +143,24 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                                                            @Param("msgStatus") String msgStatus,
                                                            @Param("createdAfter") java.time.LocalDate createdAfter);
 
+    /**
+     * The oldest {@code :limit} credit-pending arcs of an account — the top-up resend's work list.
+     * Always read from the head (no offset): every row the resend funds leaves {@code :msgStatus}, so
+     * the next call returns the next rows. Offset paging over this set skipped a page of 500 for every
+     * page it sent. Oldest first, so a partial top-up funds the queue in arrival order.
+     */
     @Query(value = """
-            SELECT * FROM msg.message_queue_arc m WHERE cast(m.msg_acc_id as UUID) = cast( :accountId as UUID)
-                        AND m.msg_status = :msgStatus
-                        AND cast(m.msg_created_date as date) > :createdAfter
+            SELECT * FROM msg.message_queue_arc m
+            WHERE  m.msg_acc_id = :accountId
+              AND  m.msg_status = :msgStatus
+              AND  cast(m.msg_created_date as date) > :createdAfter
+            ORDER BY m.msg_created_date, m.msg_id
+            LIMIT  :limit
             """, nativeQuery = true)
-    Page<MsgMessageQueueArc> getMsgPendingCreditForAccountPaginated(@Param("accountId") UUID accountId,
-                                                                     @Param("msgStatus") String msgStatus,
-                                                                     @Param("createdAfter") java.time.LocalDate createdAfter,
-                                                                     Pageable pageable);
+    List<MsgMessageQueueArc> findOldestPendingCredit(@Param("accountId") UUID accountId,
+                                                     @Param("msgStatus") String msgStatus,
+                                                     @Param("createdAfter") java.time.LocalDate createdAfter,
+                                                     @Param("limit") int limit);
 
 
 
@@ -314,6 +323,25 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                            @Param("msisdn") String msisdn,
                            @Param("msgCode") String msgCode,
                            @Param("deliveredDate") java.time.LocalDateTime deliveredDate);
+
+    /**
+     * Whether Safaricom has ever delivered to this recipient: a {@code DeliveredToTerminal} that did
+     * <em>not</em> come through the Airtel gateway (those rows carry {@code msg_sender_level = 'SWITCHPORT'}).
+     * A number Safaricom has delivered to is a Safaricom subscriber, so a later {@code DeliveryImpossible}
+     * (phone off, inactive SIM, DND) must not mark it as Airtel.
+     *
+     * <p>Recipients are stored as submitted (0722…, 254722…, +254722…), so callers pass every equivalent
+     * form. Served by the partial index {@code idx_mqa_delivered_msisdn} (db/performance_indexes.sql).
+     */
+    @Query(nativeQuery = true, value = """
+            select exists(
+                select 1 from msg.message_queue_arc
+                where msg_status = 'DeliveredToTerminal'
+                  and msg_sender_level is distinct from 'SWITCHPORT'
+                  and msg_sub_mobile_no in (:msisdns)
+            )
+            """)
+    boolean existsDeliveredBySafaricom(@Param("msisdns") Collection<String> msisdns);
 
 }
 

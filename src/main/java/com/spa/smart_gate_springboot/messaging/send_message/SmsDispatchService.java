@@ -138,21 +138,32 @@ public class SmsDispatchService {
      * account/reseller tops up. Debits the existing arc in place and, if funded, sends it. No new row,
      * no delete.
      */
-    public void debitAndResend(MsgMessageQueueArc arc) {
+    public CreditResend debitAndResend(MsgMessageQueueArc arc) {
         if (arc.getMsgCostId() == null) {
             // A pending arc must carry its cost (every persist path records it); guard so a stray
             // null-cost row can't NPE the whole top-up batch — log and leave it for inspection.
             log.error("[SMS] PENDING_CREDIT arc {} has null cost — skipping resend (dedup {})",
                     arc.getMsgId(), arc.getMsgDedupKey());
-            return;
+            return CreditResend.SKIPPED;
         }
         if (!accountService.tryDebitAccountMsgBal(arc.getMsgAccId(), arc.getMsgCostId())) {
-            return; // still no credit — leave it pending for the next top-up
+            return CreditResend.NO_CREDIT; // still no credit — leave it pending for the next top-up
         }
         arc.setMsgCode(new UniqueCodeGenerator().generateSecureApiKey());
         arc.setMsgStatus("PENDING_PROCESSING");
         arcRepo.save(arc);
         dispatchSend(arc);
+        return CreditResend.SENT;
+    }
+
+    /** Outcome of {@link #debitAndResend}, so the top-up loop knows when to stop. */
+    public enum CreditResend {
+        /** Debited and handed to the carrier; the arc left PENDING_CREDIT. */
+        SENT,
+        /** The account still can't cover it; the arc stays PENDING_CREDIT. */
+        NO_CREDIT,
+        /** Not resendable (null cost); stays PENDING_CREDIT for inspection. */
+        SKIPPED
     }
 
     /**
