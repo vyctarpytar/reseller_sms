@@ -70,6 +70,7 @@ public class QueueMsgService {
         return PHONE_NUMBER_PATTERN.matcher(phoneNumber).matches();
     }
 
+    @Transactional(Transactional.TxType.NOT_SUPPORTED) // no transaction (or held connection) across the publishing
     public StandardJsonResponse sendSmsToGroup(UUID grpId, GroupMessageDto groupMessageDto, User user) {
         String grpMessage = groupMessageDto.getGrpMessage();
         List<ChMember> membersList = chMemberService.getChMembersByGroupId(grpId);
@@ -78,6 +79,7 @@ public class QueueMsgService {
 
         log.info("sending message to members : {}", membersList.size());
 
+        List<MsgQueue> outgoing = new java.util.ArrayList<>(membersList.size());
         for (ChMember m : membersList) {
             String chTelephone = validateMobileNo(m.getChTelephone());
 
@@ -95,12 +97,15 @@ public class QueueMsgService {
             }
 
             MsgQueue msgQueue = MsgQueue.builder().msgAccId(user.getUsrAccId()).msgStatus("PENDING_PROCESSING").msgSenderId(groupMessageDto.getSenderId()).msgMessage(message).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(chTelephone).msgCreatedBy(user.getUsrId()).msgGroupId(grpId).build();
-
-            publishNewMessage(msgQueue);
+            outgoing.add(msgQueue);
         }
+        // Confirmed batches on one channel, not one round trip per member; the consumer does the billing.
+        publishInChunks(outgoing, MQConfig.QUEUE);
 
         StandardJsonResponse resp = new StandardJsonResponse();
-        resp.setMessage("result", membersList, resp);
+        // The count, not the whole member list: echoing a 50k-member group back serialised megabytes of
+        // JSON on the request thread, and the frontend only reads the message.
+        resp.setMessage("result", membersList.size(), resp);
         resp.setMessage("message", "Messages Sent Successfully", resp);
         return resp;
     }
@@ -141,36 +146,13 @@ public class QueueMsgService {
         return resp;
     }
 
+    @Transactional(Transactional.TxType.NOT_SUPPORTED) // no transaction (or held connection) across the publishing
     public StandardJsonResponse sendSingleSmsMultipleNumbers(SingleMessageDto singleMessageDto, User user) {
-
-        String[] phoneNumbers = singleMessageDto.getMobile().split(",");
-        for (String phoneNumber : phoneNumbers) {
-            MsgQueue msgQueue = MsgQueue.builder().msgAccId(user.getUsrAccId()).msgStatus("PENDING_PROCESSING").msgSenderId(singleMessageDto.getSenderId()).msgMessage(singleMessageDto.getMessage()).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(phoneNumber).msgCreatedBy(user.getUsrId()).build();
-
-            Account acc = accountService.findByAccId(msgQueue.getMsgAccId());
-            if (acc.getAccMsgBal().compareTo(BigDecimal.TEN) < 1) {
-                msgQueue.setMsgStatus("PENDING_CREDIT");
-                msgQueue.setMsgClientDeliveryStatus("PENDING");
-
-                MsgMessageQueueArc arcQueue = new MsgMessageQueueArc();
-                BeanUtils.copyProperties(msgQueue, arcQueue);
-                arcQueue.setMsgExternalId(msgQueue.getMsgExternalId());
-                if (arcQueue.getMsgId() != null) {
-                    log.warn(" msg id should be null here ---{}", arcQueue.getMsgId());
-                    arcQueue.setMsgId(null);
-                }
-                arcQueue.setMsgClientDeliveryStatus("PENDING");
-                arcRepository.save(arcQueue);
-            } else {
-                if (user.getUsrResellerId().equals(UUID.fromString("c3a1822b-72f3-4176-9b64-093fbf0a8c0d"))) {
-                    log.error(" synq sending sms --> ");
-                    publishNewMessageSynq(msgQueue);
-                } else {
-                    publishNewMessage(msgQueue);
-                }
-            }
+        List<MsgQueue> outgoing = new java.util.ArrayList<>();
+        for (String phoneNumber : singleMessageDto.getMobile().split(",")) {
+            outgoing.add(MsgQueue.builder().msgAccId(user.getUsrAccId()).msgStatus("PENDING_PROCESSING").msgSenderId(singleMessageDto.getSenderId()).msgMessage(singleMessageDto.getMessage()).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(phoneNumber).msgCreatedBy(user.getUsrId()).build());
         }
-
+        dispatchWebSends(outgoing, user);
 
         StandardJsonResponse resp = new StandardJsonResponse();
         resp.setMessage("message", "Messages Sent Successfully", resp);
@@ -190,11 +172,52 @@ public class QueueMsgService {
         rmqPublisher.publishToOutQueue(msgQueue, MQConfig.QUEUE);
     }
 
+    /** Messages per confirmed publish batch for web fan-outs. */
+    private static final int PUBLISH_CHUNK = 1000;
+
+    private void publishInChunks(List<MsgQueue> msgs, String queue) {
+        for (int i = 0; i < msgs.size(); i += PUBLISH_CHUNK) {
+            rmqPublisher.publishAllToOutQueue(msgs.subList(i, Math.min(i + PUBLISH_CHUNK, msgs.size())), queue);
+        }
+    }
+
+    /**
+     * The web multi-number and CSV sends: read the account ONCE for the whole request (it used to be
+     * re-read per number), then either park everything PENDING_CREDIT — same rule as a single send, the
+     * balance is at or below 10 — or publish in confirmed batches. The consumer's guarded debit stays the
+     * authority on billing; this pre-check only decides parking vs queuing, as before.
+     */
+    private void dispatchWebSends(List<MsgQueue> msgs, User user) {
+        if (msgs.isEmpty()) return;
+        Account acc = accountService.findByAccId(user.getUsrAccId());
+        if (acc.getAccMsgBal().compareTo(BigDecimal.TEN) < 1) {
+            List<MsgMessageQueueArc> parked = new java.util.ArrayList<>(msgs.size());
+            for (MsgQueue msgQueue : msgs) {
+                msgQueue.setMsgStatus("PENDING_CREDIT");
+                msgQueue.setMsgClientDeliveryStatus("PENDING");
+                MsgMessageQueueArc arcQueue = new MsgMessageQueueArc();
+                BeanUtils.copyProperties(msgQueue, arcQueue);
+                arcQueue.setMsgId(null);
+                arcQueue.setMsgSentRetried(Boolean.FALSE);
+                arcQueue.setMsgClientDeliveryStatus("PENDING");
+                arcQueue.setMsgSenderIdName(msgQueue.getMsgSenderId());
+                arcQueue.setMsgResellerId(acc.getAccResellerId());
+                parked.add(arcQueue);
+            }
+            arcRepository.saveAll(parked);
+            return;
+        }
+        String queue = UUID.fromString("c3a1822b-72f3-4176-9b64-093fbf0a8c0d").equals(user.getUsrResellerId())
+                ? MQConfig.SYNQ_QUEUE : MQConfig.QUEUE;
+        publishInChunks(msgs, queue);
+    }
+
     /** Many messages on one channel with a single broker confirm. Throws if not confirmed. */
     public void publishNewMessages(java.util.List<MsgQueue> msgQueues) {
         rmqPublisher.publishAllToOutQueue(msgQueues, MQConfig.QUEUE);
     }
 
+    @Transactional(Transactional.TxType.NOT_SUPPORTED) // no transaction (or held connection) across the publishing
     public StandardJsonResponse uploadSmsCsvFile(MultipartFile file, User user) {
         StandardJsonResponse response = new StandardJsonResponse();
         try (InputStream inputStream = file.getInputStream(); Workbook workbook = new XSSFWorkbook(inputStream)) {
@@ -223,21 +246,21 @@ public class QueueMsgService {
 
             }
 
+            List<MsgQueue> outgoing = new java.util.ArrayList<>();
             for (Row row : sheet) {
                 String input = globalUtils.getCellValueAsString(row.getCell(0));
                 if (row.getRowNum() == 0) { // Skip header row is is not number
 
                     boolean isNumber = input.matches("\\d+");
                     if (!isNumber) {
-                        log.error("Ignore First Line is Header : {}", input);
                         continue;
                     }
                 }
-
-
-                SingleMessageDto sendSingleSmsDto = SingleMessageDto.builder().mobile(input).message(globalUtils.getCellValue(row.getCell(1))).build();
-                sendSingleSms(sendSingleSmsDto, user);
+                outgoing.add(MsgQueue.builder().msgAccId(user.getUsrAccId()).msgStatus("PENDING_PROCESSING").msgMessage(globalUtils.getCellValue(row.getCell(1))).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(input).msgCreatedBy(user.getUsrId()).build());
             }
+            // One account read and confirmed batched publishes, instead of sendSingleSms per row (an
+            // account read + a broker round trip for every line of the file).
+            dispatchWebSends(outgoing, user);
             response.setMessage("message", "Sent Successfully", response);
             return response;
         } catch (Exception e) {

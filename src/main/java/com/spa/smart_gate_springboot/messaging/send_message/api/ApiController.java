@@ -33,13 +33,7 @@ public class ApiController {
         String apiKey = request.getHeader("X-API-KEY");
         if(apiKey == null) apiKey = msgQueueBulk.getApiKey();
         if(apiKey == null) throw new RuntimeException("API KEY missing!!!");
-        apiKeyService.resolveKey(apiKey); // refuse a bad/disabled key before sending to any number
-        for (String phone : msgQueueBulk.getMsgMobileNos()) {
-            MsgApiDto msgApiDto =  new MsgApiDto();
-            BeanUtils.copyProperties(msgQueueBulk, msgApiDto);
-            msgApiDto.setMsgMobileNo(phone);
-            apiKeyService.sendMessage(msgApiDto, apiKey);
-        }
+        apiKeyService.sendBulk(msgQueueBulk, apiKey);
         StandardJsonResponse map = new StandardJsonResponse();
         map.setMessage("message", "Bulk SMS sent Successfully", map);
         map.setSuccess(Boolean.TRUE);

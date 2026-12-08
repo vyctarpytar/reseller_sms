@@ -257,6 +257,45 @@ public class ApiKeyService {
 
     public Map<String, Object> sendMessage(MsgApiDto msgApiDto, String apiKeyStr) {
         ValidKey apikey = resolveKey(apiKeyStr);
+        Account acc = accountRepo.findById(apikey.getApiAccId()).orElseThrow(() -> new RuntimeException("Account Does Not Exist :" + apikey.getApiAccId()));
+        return sendOne(msgApiDto, apikey, acc, null);
+    }
+
+    /** Most numbers accepted in one bulk-sms request. */
+    public static final int MAX_BULK_NUMBERS = 10_000;
+    private static final int PUBLISH_CHUNK = 1000;
+
+    /**
+     * bulk-sms: resolve the key and the account ONCE, build every number's message, then publish the
+     * funded ones in confirmed batches. It used to call sendMessage per number — a key query, an account
+     * read and a broker round trip each — so 10k numbers cost ~30k queries on one request thread.
+     */
+    public int sendBulk(MsgApiBulkDto bulk, String apiKeyStr) {
+        ValidKey apikey = resolveKey(apiKeyStr);
+        String[] numbers = bulk.getMsgMobileNos();
+        if (numbers.length > MAX_BULK_NUMBERS) {
+            throw new IllegalArgumentException("At most " + MAX_BULK_NUMBERS + " numbers per bulk-sms request (got "
+                    + numbers.length + ")");
+        }
+        Account acc = accountRepo.findById(apikey.getApiAccId()).orElseThrow(() -> new RuntimeException("Account Does Not Exist :" + apikey.getApiAccId()));
+        List<MsgQueue> funded = new java.util.ArrayList<>(numbers.length);
+        for (String phone : numbers) {
+            MsgApiDto one = new MsgApiDto();
+            org.springframework.beans.BeanUtils.copyProperties(bulk, one);
+            one.setMsgMobileNo(phone);
+            sendOne(one, apikey, acc, funded);
+        }
+        for (int i = 0; i < funded.size(); i += PUBLISH_CHUNK) {
+            rmqPublisher.publishAllToOutQueue(funded.subList(i, Math.min(i + PUBLISH_CHUNK, funded.size())), MQConfig.SYNQ_QUEUE);
+        }
+        return numbers.length;
+    }
+
+    /**
+     * One API message. Funded ones are published straight away, or — when {@code batch} is given — added
+     * to it for the caller to publish together.
+     */
+    private Map<String, Object> sendOne(MsgApiDto msgApiDto, ValidKey apikey, Account acc, List<MsgQueue> batch) {
 
         MsgQueue msgQueue = MsgQueue.builder().msgAccId(apikey.getApiAccId()).msgStatus("PENDING_PROCESSING").msgExternalId(msgApiDto.getMsgExternalId()).msgSenderId(msgApiDto.getMsgSenderId()).msgMessage(msgApiDto.getMsgMessage()).msgCreatedDate(AppTime.nowDate()).msgCreatedTime(String.valueOf(AppTime.now())).msgSubMobileNo(msgApiDto.getMsgMobileNo()).msgCallbackUrl(msgApiDto.getCallbackUrl()).msgCreatedBy(null)// dont set thid
                 .msgCreatedByEmail("API_USER").build();
@@ -282,7 +321,6 @@ public class ApiKeyService {
         // callback would send senderId=null. (MQReceiverSynq.buildArc does the same for the queue path.)
         arcQueue.setMsgSenderIdName(msgQueue.getMsgSenderId());
 
-        Account acc = accountRepo.findById(msgQueue.getMsgAccId()).orElseThrow(() -> new RuntimeException("Account Does Not Exist :" + msgQueue.getMsgAccId()));
         arcQueue.setMsgResellerId(acc.getAccResellerId());
         if (acc.getAccMsgBal().compareTo(BigDecimal.TEN) < 1) {
             msgQueue.setMsgStatus("PENDING_CREDIT");
@@ -327,7 +365,11 @@ public class ApiKeyService {
             // instead debited first and, if the gateway call failed, rethrew before the arc was saved:
             // units gone, no record, nothing for the retry cron — and it held this HTTP thread for up
             // to 3 x 30s of carrier timeouts.
-            rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
+            if (batch != null) {
+                batch.add(msgQueue);
+            } else {
+                rmqPublisher.publishToOutQueue(msgQueue, MQConfig.SYNQ_QUEUE);
+            }
 
         }
 // Map <String,Object> resp = new HashMap<>();
