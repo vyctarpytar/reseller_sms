@@ -42,7 +42,27 @@ import java.util.List;
 @Slf4j
 public class ClientDeliveryResponses {
 
-    private static final int PAGE_SIZE = 200;
+    private static final int PAGE_SIZE = 1000;
+    /** Parallel callback streams per client host, so one big client can't take every thread. */
+    private static final int STREAMS_PER_HOST = 4;
+    /** Consecutive failures after which a stream stops calling that host until the next tick. */
+    private static final int HOST_FAILURE_LIMIT = 3;
+
+    /**
+     * Callbacks used to go out one at a time on the scheduler thread: at 5s connect / 10s read a single
+     * unreachable client cost up to 15s per row, and every other tenant's callbacks waited behind it
+     * (~13/s ceiling even when everyone answered). Now hosts run in parallel on this bounded pool.
+     */
+    private final java.util.concurrent.ExecutorService callbackPool = java.util.concurrent.Executors.newFixedThreadPool(16, r -> {
+        Thread t = new Thread(r, "clientCallback");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @jakarta.annotation.PreDestroy
+    void shutdownPool() {
+        callbackPool.shutdown();
+    }
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     /** How long to wait before retrying a failed callback. */
@@ -75,7 +95,7 @@ public class ClientDeliveryResponses {
     private final ClientCallbackInterface callbackClient;
 
     /** Delivered messages: push the carrier delivery report to the client. */
-    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 15_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedDelay = 15_000)
     public void sendPendingDeliveryCallbacks() {
         try {
             LocalDateTime retryBefore = AppTime.now().minusMinutes(retryIntervalMinutes);
@@ -87,16 +107,14 @@ public class ClientDeliveryResponses {
                 return;
             }
             log.info("Dispatching {} delivery callback(s)", pending.size());
-            for (MsgMessageQueueArc m : pending) {
-                dispatchCallback(m);
-            }
+            dispatchAll(pending);
         } catch (Exception e) {
             log.error("Error running delivery callback cron: {}", e.getMessage(), e);
         }
     }
 
     /** Never-sent / stuck messages: tell the client the message was not delivered. */
-    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedRate = 5 * 60_000)
+    @Scheduled(initialDelayString = "${sms.scheduling.startup-delay-ms:60000}", fixedDelay = 5 * 60_000)
     public void sendStuckMessageCallbacks() {
         try {
             LocalDateTime now = AppTime.now();
@@ -111,17 +129,63 @@ public class ClientDeliveryResponses {
                 return;
             }
             log.info("Dispatching {} stuck-message callback(s)", pending.size());
-            for (MsgMessageQueueArc m : pending) {
-                dispatchCallback(m);
-            }
+            dispatchAll(pending);
         } catch (Exception e) {
             log.error("Error running stuck-message callback cron: {}", e.getMessage(), e);
         }
     }
 
-    private void dispatchCallback(MsgMessageQueueArc m) {
+    /**
+     * Send a tick's callbacks: grouped by client host, each host split into up to STREAMS_PER_HOST
+     * sequential streams, all streams in parallel on callbackPool. A stream that sees HOST_FAILURE_LIMIT
+     * failures in a row leaves the rest of its rows for the next tick (untouched, so no attempt is
+     * counted against them). Returns when every stream has finished.
+     */
+    private void dispatchAll(List<MsgMessageQueueArc> pending) {
+        java.util.Map<String, List<MsgMessageQueueArc>> byHost = new java.util.LinkedHashMap<>();
+        for (MsgMessageQueueArc m : pending) {
+            byHost.computeIfAbsent(hostOf(m.getMsgCallbackUrl()), k -> new java.util.ArrayList<>()).add(m);
+        }
+        List<java.util.concurrent.Callable<Void>> streams = new java.util.ArrayList<>();
+        for (List<MsgMessageQueueArc> rows : byHost.values()) {
+            int n = Math.min(STREAMS_PER_HOST, rows.size());
+            for (int i = 0; i < n; i++) {
+                List<MsgMessageQueueArc> stream = new java.util.ArrayList<>();
+                for (int j = i; j < rows.size(); j += n) stream.add(rows.get(j));
+                streams.add(() -> {
+                    int consecutiveFailures = 0;
+                    for (MsgMessageQueueArc m : stream) {
+                        if (consecutiveFailures >= HOST_FAILURE_LIMIT) {
+                            log.warn("Callback host {} failing — deferring {} callback(s) to the next run",
+                                    hostOf(m.getMsgCallbackUrl()), stream.size());
+                            break;
+                        }
+                        consecutiveFailures = dispatchCallback(m) ? 0 : consecutiveFailures + 1;
+                    }
+                    return null;
+                });
+            }
+        }
+        try {
+            callbackPool.invokeAll(streams);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String host = java.net.URI.create(url.trim()).getHost();
+            return host == null ? url : host.toLowerCase();
+        } catch (Exception e) {
+            return String.valueOf(url);
+        }
+    }
+
+    /** @return true when the client accepted the callback (or there was nothing to send). */
+    private boolean dispatchCallback(MsgMessageQueueArc m) {
         if (TextUtils.isEmpty(m.getMsgCallbackUrl())) {
-            return;
+            return true;
         }
         ClientDeliveryPayload payload = ClientDeliveryPayload.from(m);
 
@@ -131,7 +195,7 @@ public class ClientDeliveryResponses {
         } catch (Exception e) {
             log.warn("Failed to serialise callback payload msgId={}: {}", m.getMsgId(), e.getMessage(), e);
             handleFailure(m, "payload serialise error: " + e);
-            return;
+            return true; // not the host's fault
         }
 
         try {
@@ -145,18 +209,21 @@ public class ClientDeliveryResponses {
                 arcRepository.markClientCallbackNotified(m.getMsgId(), AppTime.now());
                 log.info("Delivery callback delivered msgId={} url={} httpStatus={}",
                         m.getMsgId(), m.getMsgCallbackUrl(), response.code());
+                return true;
             } else {
                 if (response.errorBody() != null) {
                     response.errorBody().close();
                 }
                 // Full request/response JSON is logged by CallbackLoggingInterceptor.
                 handleFailure(m, response.code() + " " + response.message());
+                return false;
             }
         } catch (Exception e) {
             // Log the full stack trace so the exact failure point is visible (the request may
             // never reach the interceptor, e.g. a body-serialisation error inside Retrofit).
             log.warn("Delivery callback errored msgId={} url={}", m.getMsgId(), m.getMsgCallbackUrl(), e);
             handleFailure(m, e.toString());
+            return false;
         }
     }
 

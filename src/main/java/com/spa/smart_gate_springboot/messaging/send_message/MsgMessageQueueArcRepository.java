@@ -356,7 +356,10 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
               msg_Request_Id = :msgRequestId
               where msg_code = :msgCode
               and msg_sub_mobile_no =:msisdn
+              and msg_status is distinct from 'DeliveredToTerminal'
             """)
+    // A late or replayed DLR (carrier retries, out-of-order delivery under load) must not turn a
+    // delivered message back into DeliveryImpossible/expired: delivered is final.
     void updateDeliverNote(@Param("msgStatus") String msgStatus,
                            @Param("msgRequestId") String msgRequestId,
                            @Param("msisdn") String msisdn,
