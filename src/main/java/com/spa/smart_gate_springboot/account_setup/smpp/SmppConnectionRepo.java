@@ -17,4 +17,6 @@ public interface SmppConnectionRepo extends JpaRepository<SmppConnection, UUID> 
     boolean existsBySystemIdIgnoreCase(String systemId);
 
     boolean existsByAccIdAndConnectionTypeAndIsActiveTrue(UUID accId, String connectionType);
+
+    boolean existsByResellerIdAndConnectionTypeAndIsActiveTrue(UUID resellerId, String connectionType);
 }

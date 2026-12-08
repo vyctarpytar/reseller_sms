@@ -29,6 +29,8 @@ public class AuthenticationService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
+    private final com.spa.smart_gate_springboot.account_setup.account.AccountRepository accountRepository;
+    private final com.spa.smart_gate_springboot.account_setup.reseller.ResellerRepo resellerRepo;
 
     public AuthenticationResponse register(RegisterRequest request) {
         var user = User.builder().usrId(UUID.fromString(request.getUuid())).email(request.getEmail()).password(passwordEncoder.encode(request.getPassword())).layer(request.getLayers())
@@ -45,13 +47,39 @@ public class AuthenticationService {
         authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword()));
         var user = userService.findByEmail(request.getEmail());
         revokeAllUserTokens(user);
+        String tenantBlock = deletedTenantReason(user);
+        if (tenantBlock != null) {
+            return AuthenticationResponse.builder().accessToken(tenantBlock).success(false)
+                    .messages(java.util.Map.of("message", tenantBlock)).build();
+        }
         if (user.getUsrStatus().equals(UsrStatus.ACTIVE)) {
             var jwtToken = jwtService.generateToken(user);
             var refreshToken = jwtService.generateRefreshToken(user);
             saveUserToken(user, jwtToken);
             return AuthenticationResponse.builder().accessToken(jwtToken).refreshToken(refreshToken).success(true).build();
         }
-        return AuthenticationResponse.builder().accessToken("USER STATUS IS "+user.getUsrStatus()).success(false).build();
+        return AuthenticationResponse.builder().accessToken("USER STATUS IS "+user.getUsrStatus()).success(false)
+                .messages(java.util.Map.of("message", "This user is " + user.getUsrStatus())).build();
+    }
+
+    /**
+     * Non-null when the user's account or reseller has been deleted: nobody under a deleted tenant signs
+     * in, whatever their own status says (deleting a tenant marks its users DELETED too, but this does not
+     * depend on that having happened). TOP users belong to no tenant.
+     */
+    private String deletedTenantReason(com.spa.smart_gate_springboot.user.User user) {
+        if (user.getLayer() == com.spa.smart_gate_springboot.dto.Layers.TOP) return null;
+        if (user.getUsrAccId() != null && accountRepository.findById(user.getUsrAccId())
+                .map(a -> a.getAccStatus() == com.spa.smart_gate_springboot.account_setup.account.AcStatus.DELETED)
+                .orElse(false)) {
+            return "This account has been deleted";
+        }
+        if (user.getUsrResellerId() != null && resellerRepo.findById(user.getUsrResellerId())
+                .map(r -> "DELETED".equalsIgnoreCase(r.getRsStatus()))
+                .orElse(false)) {
+            return "This reseller has been deleted";
+        }
+        return null;
     }
 
     private void saveUserToken(User user, String jwtToken) {
@@ -80,7 +108,8 @@ public class AuthenticationService {
         userEmail = jwtService.extractUsername(refreshToken);
         if (userEmail != null) {
             var user = userService.findByEmail(userEmail);
-            if (jwtService.isTokenValid(refreshToken, user)) {
+            if (jwtService.isTokenValid(refreshToken, user)
+                    && user.getUsrStatus() == UsrStatus.ACTIVE && deletedTenantReason(user) == null) {
                 var accessToken = jwtService.generateToken(user);
                 revokeAllUserTokens(user);
                 saveUserToken(user, accessToken);

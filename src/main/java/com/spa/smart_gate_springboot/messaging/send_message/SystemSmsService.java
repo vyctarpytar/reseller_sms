@@ -3,6 +3,7 @@ package com.spa.smart_gate_springboot.messaging.send_message;
 import com.spa.smart_gate_springboot.account_setup.account.Account;
 import com.spa.smart_gate_springboot.account_setup.account.AccountRepository;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.SafaricomRestAuthService;
+import com.spa.smart_gate_springboot.messaging.send_message.smpp.SmppRouteService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.SafaricomRestInterface;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.SafaricomRestProperties;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.dto.DsdpBulkDataSet;
@@ -71,6 +72,9 @@ public class SystemSmsService {
     // AccountService → UserService → SystemSmsService.
     private final AccountRepository accountRepository;
 
+    /** Tanzanian recipients go out over the SMPP gateway instead of Safaricom. */
+    private final SmppRouteService smppRouteService;
+
     /** Mirrors {@code SafBulkService}: switch between legacy SDP (v1) and Daraja REST (v2). */
     @Value("${safaricom.api.version:v1}")
     private String safApiVersion;
@@ -88,7 +92,12 @@ public class SystemSmsService {
                 // before sending and does not refund on gateway failure).
                 billSystemAccount(cleanMessage);
 
-                if ("v2".equalsIgnoreCase(safApiVersion)) {
+                if (SmppRouteService.isTanzanian(cleanMsisdn)) {
+                    // Safaricom can't deliver a 255 number; the system tenant's SMPP route, else the
+                    // platform's (smpp.tz.connection-id), carries it.
+                    smppRouteService.sendSystem(cleanMsisdn, cleanMessage, SYSTEM_SENDER_ID,
+                            SYSTEM_ACCOUNT_ID, SYSTEM_RESELLER_ID);
+                } else if ("v2".equalsIgnoreCase(safApiVersion)) {
                     sendViaRest(cleanMsisdn, cleanMessage);
                 } else {
                     sendViaSdp(cleanMsisdn, cleanMessage);

@@ -96,8 +96,9 @@ only (`menu`, `blacklist`, `management/**` which is role-gated, `auth/logout`). 
    `DeliveryImpossible` for its own subscribers too (phone off, inactive SIM, DND), so the status alone
    is not proof of Airtel. "Delivered by Safaricom" excludes rows sent through the Airtel gateway
    (`msg_sender_level = 'SWITCHPORT'`); that gateway also carries Safaricom traffic, so sending through
-   it never records a number. A boot sweep (`AiretelService.purgeLegacyAirtelNumbers`) deletes rows
-   that break this rule.
+   it never records a number. The rule is kept on both edges, with no sweep of the arc: a Safaricom
+   `DeliveredToTerminal` DLR removes the number again (`AiretelService.forgetOnSafaricomDelivery`),
+   since most channels still send to Safaricom regardless — only API-key sends consult the table.
 4. **Delivery reports**: carriers POST to `/api/v2/public/dlr` (`IncomingController`), which republishes
    to a DLR queue consumed by `SafDlrService`, which updates `message_queue_arc` by `msg_code`+msisdn.
 5. **Client callbacks**: for API-originated sends with a `msgCallbackUrl`, the `crons` package
@@ -121,8 +122,16 @@ not an account type. `SmppConnectionService` / `POST|GET /api/v2/smpp-connection
   `host`/`port`/`priority`) are **TOP only** — created while drilled into the owning reseller, for one
   account or (no account) the whole reseller — and are never listed to a reseller user. The gateway
   chooses among them per send by tenant, so no connection or reseller UUID is hard-coded anywhere.
-  Nothing in this service publishes to the gateway's `smpp.send.requests` yet; when something does, it
-  must put `accId`/`resellerId` on the message.
+- **Tanzanian recipients go out over SMPP.** Every send funnels through `SafBulkService.sendArcSms`;
+  a `255` + 9-digit number (`SmppRouteService.isTanzanian`) is handed to `SmppRouteService` instead of
+  Safaricom/Airtel — before `sms.airtel.allowForAll`, and `AiretelService.checkIsAirtel` says no to it.
+  `SystemSmsService` (OTPs, reseller alerts, scheduled notifications) branches the same way. It
+  publishes the gateway's `OutboundSmsDto` shape (`SmppOutboundRequest`) to `smpp.send.requests` with
+  `messageId` = the arc's `msg_id`, which is how the gateway writes the carrier DLR back onto the arc;
+  the arc is marked `SENT` with `msg_sender_level = 'SMPP'` (or `ERROR`, for the retry cron). Route:
+  the tenant's own CLIENT row (account, else reseller — `connectionId` left null so the gateway
+  resolves it, mirroring `resolveConnection`), else the platform route pinned by
+  `smpp.tz.connection-id` ("AIM TZ" on prod). Local `0…` numbers are always treated as Kenyan.
 - **`system_id` is immutable and rows are never deleted** (deactivate instead): the gateway caches
   system_id -> account in Redis for 30 minutes, so a recycled one would bill the previous account.
 - SMPP 3.4 caps `system_id` at 15 chars and `password` at 8; the password is stored plaintext because

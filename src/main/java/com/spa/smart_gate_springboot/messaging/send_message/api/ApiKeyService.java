@@ -36,6 +36,7 @@ public class ApiKeyService {
 
     private final ApiKeyRepository apiKeyRepository;
     private final AccountRepository accountRepo;
+    private final com.spa.smart_gate_springboot.account_setup.reseller.ResellerRepo resellerRepo;
     private final MsgMessageQueueArcRepository arcRepository;
     private final MsgShortcodeSetupRepository shortcodeSetupRepository;
     private final RMQPublisher rmqPublisher;
@@ -164,6 +165,19 @@ public class ApiKeyService {
 
     public void createApiKey(Account acc) {
         try {
+            // Only an active account (a null status counts as ACTIVE, as everywhere else) of a reseller that
+            // is not deleted gets a key. deleteAccount removes a key; this keeps it from coming back via the
+            // every-10s backfill or an edit of the account.
+            if (acc.getAccStatus() != null
+                    && acc.getAccStatus() != com.spa.smart_gate_springboot.account_setup.account.AcStatus.ACTIVE) {
+                log.info("No API key for account {} — status {}", acc.getAccId(), acc.getAccStatus());
+                return;
+            }
+            if (acc.getAccResellerId() != null && resellerRepo.findById(acc.getAccResellerId())
+                    .map(r -> "DELETED".equalsIgnoreCase(r.getRsStatus())).orElse(false)) {
+                log.info("No API key for account {} — its reseller is deleted", acc.getAccId());
+                return;
+            }
 
             Optional<ApiKey> apiKeyop = apiKeyRepository.findByApiAccId(acc.getAccId());
 
@@ -180,6 +194,13 @@ public class ApiKeyService {
         } catch (Exception e) {
             log.error("Error Creating Api Key : {}", e.getMessage());
         }
+    }
+
+    /** Revoke the account's API key (the row is deleted, so the key stops authenticating at once). */
+    public int deleteApiKeyForAccount(UUID accId) {
+        int deleted = apiKeyRepository.deleteByAccountId(accId);
+        if (deleted > 0) log.info("Deleted API key of deleted account {}", accId);
+        return deleted;
     }
 
     public Map<String, Object> sendMessage(MsgApiDto msgApiDto, String apiKeyStr) {

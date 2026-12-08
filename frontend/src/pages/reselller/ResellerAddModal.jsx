@@ -410,7 +410,7 @@ const ResellerAddModal = ({
                 onChange={handleNumberChange}
                 value={formData?.rsPhoneNumber}
                 country="ke"
-                onlyCountries={["ke"]}
+                onlyCountries={["ke", "tz"]}
                 countryCodeEditable={false}
                 className="input rounded-[6px] border !border-[#cacaca] !h-[42px]"
               />

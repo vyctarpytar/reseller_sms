@@ -295,6 +295,24 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
     void markClientCallbackFailed(@Param("msgId") UUID msgId, @Param("counter") int counter, @Param("attemptTime") java.time.LocalDateTime attemptTime);
 
 
+    /**
+     * Record the hand-off of an arc to the SMPP gateway (a Tanzanian recipient — see
+     * {@code SmppRouteService}). {@code msg_sender_level = 'SMPP'} marks the channel, like 'SWITCHPORT'
+     * does for the Airtel gateway; the carrier DLR is written onto this row later by the gateway itself.
+     */
+    @Modifying
+    @Transactional
+    @Query(nativeQuery = true, value = """
+              update msg.message_queue_arc
+              set msg_status = :msgStatus,
+                  msg_status_desc = :msgResponse,
+                  msg_sender_level = 'SMPP'
+              where msg_code = :msgCode
+                and msg_status = 'PENDING_PROCESSING'
+            """)
+    int markSmppDispatch(@Param("msgCode") String msgCode, @Param("msgStatus") String msgStatus,
+                         @Param("msgResponse") String msgResponse);
+
     @Modifying
     @Transactional
     @Query(nativeQuery = true, value = """

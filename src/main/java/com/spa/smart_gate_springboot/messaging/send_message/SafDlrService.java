@@ -112,6 +112,9 @@ public class SafDlrService {
         // Safaricom can't reach this subscriber — from now on route them through Airtel.
         if (AiretelService.DELIVERY_IMPOSSIBLE.equalsIgnoreCase(msgStatus)) {
             airetelService.recordDeliveryImpossible(msisdn);
+        } else if ("DeliveredToTerminal".equalsIgnoreCase(msgStatus)) {
+            // ...and once Safaricom does reach them, they were never Airtel: stop routing them there.
+            airetelService.forgetOnSafaricomDelivery(msisdn);
         }
     }
 }

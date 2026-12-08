@@ -59,6 +59,8 @@ public class AiretelService {
      */
     public boolean checkIsAirtel(String msisdn) {
         if (msisdn == null || msisdn.isBlank()) return false;
+        // A Tanzanian number goes out over SMPP (SafBulkService -> SmppRouteService), never Airtel Kenya.
+        if (com.spa.smart_gate_springboot.messaging.send_message.smpp.SmppRouteService.isTanzanian(msisdn)) return false;
         if (Boolean.parseBoolean(allowForAll)) return true;
 
         return airtelNumberRepository.existsByAnNumber(normalizeMsisdn(msisdn));
@@ -93,10 +95,8 @@ public class AiretelService {
     }
 
     /**
-     * Clear rows that are not Airtel numbers: those learned under the old rule (every recipient of an
-     * Airtel send — no {@code an_reason}), and those recorded from a {@code DeliveryImpossible} for a
-     * number Safaricom has delivered to before. Idempotent; each sweep fails on its own and never blocks
-     * startup.
+     * Clear rows learned under the old rule (every recipient of an Airtel send, which swept in Safaricom
+     * numbers). Idempotent — only rows without {@code an_reason} go — and never blocks startup.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void purgeLegacyAirtelNumbers() {
@@ -108,13 +108,23 @@ public class AiretelService {
         } catch (Exception e) {
             log.error("[AIRTEL] legacy airtel_numbers purge failed — old rows may still route to Airtel", e);
         }
+    }
+
+    /**
+     * Safaricom delivered to this recipient, so it is a Safaricom subscriber: drop it from
+     * {@code msg.airtel_numbers} if an earlier {@code DeliveryImpossible} put it there. Only call this
+     * from Safaricom DLRs ({@code SafDlrService}) — the Airtel gateway also carries Safaricom traffic, so
+     * its deliveries prove nothing. Never throws: a failure here must not break DLR processing.
+     */
+    public void forgetOnSafaricomDelivery(String msisdn) {
+        if (msisdn == null || msisdn.isBlank()) return;
+        String normalized = normalizeMsisdn(msisdn);
         try {
-            int deleted = airtelNumberRepository.deleteSafaricomDelivered();
-            if (deleted > 0) {
-                log.info("[AIRTEL] removed {} airtel_numbers row(s) that Safaricom has delivered to", deleted);
+            if (airtelNumberRepository.deleteByNumber(normalized) > 0) {
+                log.info("[AIRTEL] {} no longer routed to Airtel — Safaricom delivered to it", normalized);
             }
         } catch (Exception e) {
-            log.error("[AIRTEL] Safaricom-delivered airtel_numbers purge failed — they may still route to Airtel", e);
+            log.error("[AIRTEL] failed to clear {} from airtel_numbers: {}", normalized, e.getMessage());
         }
     }
 

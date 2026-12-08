@@ -201,6 +201,9 @@ public class ResellerService {
         reseller.setRsDeletedBy(user.getUsrId());
         resellerRepo.save(reseller);
 
+        // The reseller's own users can no longer sign in (its accounts' users, and their API keys, go
+        // with each account below).
+        userService.deleteResellerUsers(rsId, user, acDelete.getAcDeleteReason());
 
         List<Account> allAccounts = accountService.findByAccResellerId(rsId);
         

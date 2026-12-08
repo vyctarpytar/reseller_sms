@@ -134,10 +134,17 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     int backfillSmppEnabled();
 
 
-    @Query(nativeQuery = true,value = """
-            select * from js_core.jsc_accounts where not exists(select 1 from js_core.api_key where acc_id = api_acc_id)
+    /**
+     * Accounts owed an API key: none yet, ACTIVE (null counts as ACTIVE), and not under a deleted reseller —
+     * the same rule {@code ApiKeyService.createApiKey} enforces, so the 10s backfill doesn't retry forever.
+     */
+    @Query("""
+            select a from jsc_accounts a
+            where (a.accStatus is null or a.accStatus = :active)
+              and not exists (select 1 from api_key k where k.apiAccId = a.accId)
+              and not exists (select 1 from Reseller r where r.rsId = a.accResellerId and r.rsStatus = 'DELETED')
             """)
-    List<Account> fetchAccountsWithoutApiKeys();
+    List<Account> fetchAccountsWithoutApiKeys(@Param("active") AcStatus active);
 
 
     /**

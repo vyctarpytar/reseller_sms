@@ -15,6 +15,11 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, UUID> {
     Optional<ApiKey> findByApiAccIdAndActiveIsTrue (UUID apiAccId);
     Optional<ApiKey> findByApiAccId (UUID apiAccId);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query(value = "DELETE FROM js_core.api_key WHERE api_acc_id = :accId", nativeQuery = true)
+    int deleteByAccountId(@Param("accId") UUID accId);
+
     @Query(value = "SELECT COUNT(*) > 0 FROM js_core.api_key " +
             "WHERE api_key = :apiKey " +
             "AND active = true " +

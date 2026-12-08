@@ -167,7 +167,18 @@ public class AccountService {
 
 
     @Transactional
-    public StandardJsonResponse saveAccount(Account accountdto, User user) {
+    /**
+     * Create or edit an account.
+     * <ul>
+     *   <li><b>Edit</b> — the account must be in the caller's scope ({@link #resolveAccountScope}: an ACCOUNT
+     *   user only their own, a RESELLER only its own accounts, TOP any). The edit never moves the account
+     *   to another reseller nor rewrites who created it and when — it used to stamp the caller's own
+     *   reseller on every save, so a TOP user editing an account pulled it out of its reseller.</li>
+     *   <li><b>Create</b> — the account belongs to the caller's reseller; a TOP user drilled into a reseller
+     *   ({@code reseller_id}) creates it under that reseller.</li>
+     * </ul>
+     */
+    public StandardJsonResponse saveAccount(Account accountdto, User user, String drilledResellerId) {
         if (accountdto.getAccReorderLevel() != null && accountdto.getAccReorderLevel() < 0) {
             StandardJsonResponse resp = new StandardJsonResponse();
             resp.setSuccess(false);
@@ -177,15 +188,23 @@ public class AccountService {
         UUID acc = accountdto.getAccId();
         Account account = new Account();
         if (acc != null) {
+            if (!acc.equals(resolveAccountScope(user, acc.toString()))) {
+                throw new AccessDeniedException("You can only edit your own account");
+            }
             account = findByAccId(acc);
         }
+        UUID resellerId = acc != null ? account.getAccResellerId() : newAccountResellerId(user, drilledResellerId);
+        UUID createdBy = acc != null ? account.getAccCreatedBy() : user.getUsrId();
+        LocalDateTime createdDate = acc != null ? account.getAccCreatedDate() : AppTime.now();
+
         accountdto.setAccSmppEnabled(null); // owned by SmppConnectionService; the edit form echoes it back
         BeanUtils.copyProperties(accountdto, account, gu.getNullPropertyNames(accountdto));
 
         StandardJsonResponse resp = new StandardJsonResponse();
-        account.setAccResellerId(user.getUsrResellerId());
-        account.setAccCreatedBy(user.getUsrId());
-        account.setAccCreatedDate(AppTime.now());
+        // Set after the copy so nothing the form echoes back can move the account or rewrite its origin.
+        account.setAccResellerId(resellerId);
+        account.setAccCreatedBy(createdBy);
+        account.setAccCreatedDate(createdDate);
         account.setAccUsername(accountdto.getAccName());
 
         if (account.getAccMsgBal() == null) {
@@ -200,6 +219,14 @@ public class AccountService {
 
         resp.setMessage("message", "Account Created Successfully", resp);
         return resp;
+    }
+
+    /** Reseller a new account is created under: TOP drilled into a reseller → that one; else the caller's. */
+    private UUID newAccountResellerId(User user, String drilledResellerId) {
+        if (user.getLayer() == Layers.TOP && !TextUtils.isEmpty(drilledResellerId)) {
+            return UUID.fromString(drilledResellerId);
+        }
+        return user.getUsrResellerId();
     }
 
     private void createDefaultAdmin(Account account) {
@@ -241,6 +268,10 @@ public class AccountService {
         user.setUsrDeletedReason(acDelete.getAcDeleteReason());
         userService.deleteUserByAccId(accId, user);
 
+        // revoke the API key — it authenticates on its own, so it would keep sending (and spending
+        // the account's units) after the delete. createApiKey refuses DELETED accounts, so it stays gone.
+        apiKeyService.deleteApiKeyForAccount(accId);
+
 
         StandardJsonResponse resp = new StandardJsonResponse();
         resp.setMessage("message", "Account Data will be deleted after 30 days", resp);
@@ -263,7 +294,7 @@ public class AccountService {
 
     @Scheduled(fixedRate = 10000)
     public void UpdateApiKeys() {
-        List<Account> withoutKeys = accountRepository.fetchAccountsWithoutApiKeys();
+        List<Account> withoutKeys = accountRepository.fetchAccountsWithoutApiKeys(AcStatus.ACTIVE);
         if(!withoutKeys.isEmpty())log.info("Without keys: {}", withoutKeys.size());
         for (Account acco : withoutKeys) {
             apiKeyService.createApiKey(acco);

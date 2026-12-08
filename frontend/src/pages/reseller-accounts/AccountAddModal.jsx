@@ -277,7 +277,7 @@ useEffect(() => {
                 onChange={handleNumberChangeAdminTel}
                 value={formData?.accAdminMobile}
                 country="ke"
-                onlyCountries={["ke"]}
+                onlyCountries={["ke", "tz"]}
                 countryCodeEditable={false}
                 className="input rounded-[6px] border !border-[#cacaca] !h-[42px]"
               />

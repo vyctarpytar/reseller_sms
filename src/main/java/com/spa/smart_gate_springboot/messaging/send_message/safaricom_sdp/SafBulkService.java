@@ -7,6 +7,7 @@ import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArc;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArcRepository;
 import com.spa.smart_gate_springboot.messaging.send_message.airtel.AiretelService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_rest.SafaricomRestBulkService;
+import com.spa.smart_gate_springboot.messaging.send_message.smpp.SmppRouteService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_sdp.safaricom.SafAuthService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_sdp.safaricom.SafaricomInterface;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_sdp.safaricom.SafaricomProperties;
@@ -47,6 +48,7 @@ public class SafBulkService {
     private final MsgShortcodeSetupService msgShortcodeSetupService;
     private final AiretelService airetelService;
     private final SafaricomRestBulkService safaricomRestBulkService;
+    private final SmppRouteService smppRouteService;
 
     @Value("${sms.airtel.allowForAll}")
     private String allowForAll;
@@ -60,6 +62,14 @@ public class SafBulkService {
         // Units were already reserved (debited) up-front by the gate (MQReceiverSynq.receiver via
         // AccountService.tryDebitAccountMsgBal) before this method is called, so the send paths here
         // must NOT debit again. Pass bill=false to Airtel; the SDP/REST branches simply send.
+
+        // Tanzanian recipient: neither Safaricom nor Airtel Kenya can deliver it — hand it to the SMPP
+        // gateway's upstream route. Checked first, so sms.airtel.allowForAll can't capture it either.
+        if (SmppRouteService.isTanzanian(msg.getMsgSubMobileNo())) {
+            smppRouteService.sendArc(msg);
+            return;
+        }
+
         if (Boolean.parseBoolean(allowForAll)) {
             airetelService.sendMessageViaAirTel(msg, false);
             return;

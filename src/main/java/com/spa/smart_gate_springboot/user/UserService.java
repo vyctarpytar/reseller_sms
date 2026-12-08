@@ -388,6 +388,23 @@ public class UserService {
         return userRepository.findAllByUsrAccId(accId);
     }
 
+    /**
+     * Delete a reseller's own (RESELLER-layer) users and end their sessions. Its account users go with
+     * their accounts ({@link #deleteUserByAccId}); TOP users are never touched.
+     */
+    public void deleteResellerUsers(UUID resellerId, User actor, String reason) {
+        for (User u : userRepository.findAllByUsrResellerId(resellerId)) {
+            if (u.getLayer() != Layers.RESELLER || u.getUsrStatus() == UsrStatus.DELETED) continue;
+            u.setUsrStatus(UsrStatus.DELETED);
+            u.setUsrDeletedBy(actor.getUsrId());
+            u.setUsrDeletedDate(AppTime.now());
+            u.setUsrDeletedReason(reason);
+            u.setUsrDeletedByName(actor.getEmail());
+            save(u);
+            revokeAllUserTokens(u);
+        }
+    }
+
     public void deleteUserByAccId(UUID accId, User user) {
         List<User> users = findByUsrAccId(accId);
         
@@ -401,6 +418,7 @@ public class UserService {
                         u.setUsrDeletedReason(user.getUsrDeletedReason());
                         u.setUsrDeletedByName(user.getEmail());
                         save(u);
+                        revokeAllUserTokens(u); // end live sessions now, not when the JWT expires
                     } catch (Exception e) {
                         log.error("Error deleting user with ID: {}", u.getUsrId(), e);
                         throw new RuntimeException("Failed to delete user: " + u.getUsrId(), e);

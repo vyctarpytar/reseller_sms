@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 public class ScheduledNotificationService {
 
     private static final Pattern TIME_PATTERN = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
-    private static final Pattern MSISDN_PATTERN = Pattern.compile("^254[71]\\d{8}$");
+    private static final Pattern MSISDN_PATTERN = Pattern.compile("^(254[71]\\d{8}|255[67]\\d{8})$"); // Kenya, Tanzania
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm");
     private static final String DEFAULT_SEND_TIME = "09:00";
@@ -418,6 +418,7 @@ public class ScheduledNotificationService {
         } else if (digits.length() == 9 && (digits.startsWith("7") || digits.startsWith("1"))) {
             digits = "254" + digits;
         }
+        // 255… (Tanzania) passes through as typed; it is sent over SMPP, not Safaricom.
         if (!MSISDN_PATTERN.matcher(digits).matches()) {
             throw new IllegalArgumentException("Invalid phone number: " + raw);
         }

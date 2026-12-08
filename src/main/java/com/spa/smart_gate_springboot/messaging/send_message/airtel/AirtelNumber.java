@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 @Setter
 @NoArgsConstructor
 @ToString
-@Table(schema = "msg")
+@Table(schema = "msg", indexes = @Index(name = "idx_airtel_numbers_an_number", columnList = "an_number"))
 @Entity(name = "airtel_numbers")
 @Builder
 public class AirtelNumber {

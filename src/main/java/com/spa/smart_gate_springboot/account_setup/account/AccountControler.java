@@ -78,11 +78,13 @@ public class AccountControler {
         return accountService.getAccountsWithoutSenderId(user.getUsrResellerId());
     }
 
-    @PreAuthorize("hasAnyAuthority('sale:create_customer', 'management:create','admin:create')")
+    // super_admin:* too: TOP SUPER_ADMIN users hold only those, and TOP manages every account.
+    @PreAuthorize("hasAnyAuthority('sale:create_customer', 'management:create','admin:create', 'super_admin:create', 'super_admin:update')")
     @PostMapping
-    public StandardJsonResponse saveAccount(@RequestBody Account account, HttpServletRequest request) {
+    public StandardJsonResponse saveAccount(@RequestBody Account account, HttpServletRequest request,
+                                            @RequestParam(required = false) String reseller_id) {
         var user = userService.getCurrentUser(request);
-        return accountService.saveAccount(account, user);
+        return accountService.saveAccount(account, user, reseller_id);
     }
 
 
@@ -96,7 +98,7 @@ public class AccountControler {
     }
 
 
-    @PreAuthorize("hasAnyAuthority('sale:create_customer', 'management:create','admin:create')")
+    @PreAuthorize("hasAnyAuthority('sale:create_customer', 'management:create','admin:create', 'super_admin:delete')")
     @DeleteMapping("/{accId}")
     public StandardJsonResponse deleteAccount( HttpServletRequest request, @PathVariable UUID accId, @RequestBody AcDelete acDelete) {
         var user = userService.getCurrentUser(request);
