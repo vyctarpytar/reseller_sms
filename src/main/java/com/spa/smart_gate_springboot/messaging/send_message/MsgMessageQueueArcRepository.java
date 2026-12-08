@@ -180,9 +180,11 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
      * reseller's accounts and then passing them as a giant {@code IN (...)} list — so its cost grew
      * with tenant count.
      * <p>
-     * {@code coalesce(msg_sent_retried, true) = false} keeps each message to a single retry, and the
-     * {@code msg_created_date} comparison is left un-cast so Postgres can use an index. Wants a
-     * supporting index — see the prod note on {@code SchedulingConfig.retryFailedMessages}.
+     * {@code msg_sent_retried IS NOT TRUE} skips rows the cron has given up on, and is written in exactly
+     * the shape of the partial index {@code idx_mqa_retry} so Postgres can use it (the old
+     * {@code coalesce(msg_sent_retried, true) = false} could not, so every tick scanned the table — and it
+     * also silently skipped rows whose flag was NULL, leaving them billed and never re-sent).
+     * {@code msg_next_retry_at} is the backoff gate set by {@link #markResendDispatching}.
      * <p>
      * <b>OTPs are never retried.</b> A one-time code is only useful for the few seconds around the
      * user's login attempt; re-sending it minutes later just delivers a stale (often already-expired,
@@ -194,20 +196,25 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
     @Query(value = """
             SELECT * FROM msg.message_queue_arc
             WHERE msg_status IN (:statuses)
-              AND coalesce(msg_sent_retried, true) = false
+              AND msg_sent_retried IS NOT TRUE
               AND msg_created_date >= :createdOnOrAfter
+              AND (msg_next_retry_at IS NULL OR msg_next_retry_at <= :now)
               AND coalesce(msg_message, '') !~* '\\yotp\\y'
             ORDER BY msg_created_date
             LIMIT :limit
             """, nativeQuery = true)
     List<MsgMessageQueueArc> findRetryBatch(@Param("statuses") List<String> statuses,
                                             @Param("createdOnOrAfter") java.time.LocalDateTime createdOnOrAfter,
+                                            @Param("now") java.time.LocalDateTime now,
                                             @Param("limit") int limit);
 
 
     /**
      * Claim a whole re-send batch in ONE statement: stamp each row with its freshly minted
-     * {@code msg_code}, flip it back to {@code PENDING_PROCESSING} and mark it retried.
+     * {@code msg_code}, flip it back to {@code PENDING_PROCESSING}, count the attempt, and set the backoff
+     * for the NEXT one should this send fail too (1 min, 5 min, 15 min, then 60 min). After
+     * {@code :maxAttempts} attempts the row is marked retried, i.e. given up — so a carrier outage gets
+     * ~80 minutes of retries instead of one retry 5 seconds later, straight into the same outage.
      * <p>
      * Replaces the per-message {@code save()} the retry cron used to do inside its send loop. Those
      * entities are <b>detached</b> (the cron isn't transactional, so each repository call gets its own
@@ -225,12 +232,19 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                 UPDATE msg.message_queue_arc a
                 SET msg_code = v.code,
                     msg_status = 'PENDING_PROCESSING',
-                    msg_sent_retried = true
+                    msg_retry_count = coalesce(a.msg_retry_count, 0) + 1,
+                    msg_sent_retried = (coalesce(a.msg_retry_count, 0) + 1 >= :maxAttempts),
+                    msg_next_retry_at = cast(:now as timestamp) + CASE coalesce(a.msg_retry_count, 0) + 1
+                            WHEN 1 THEN interval '1 minute'
+                            WHEN 2 THEN interval '5 minutes'
+                            WHEN 3 THEN interval '15 minutes'
+                            ELSE interval '60 minutes' END
                 FROM unnest(cast(string_to_array(:ids, ',') as uuid[]),
                             string_to_array(:codes, ',')) AS v(id, code)
                 WHERE a.msg_id = v.id
             """)
-    int markResendDispatching(@Param("ids") String ids, @Param("codes") String codes);
+    int markResendDispatching(@Param("ids") String ids, @Param("codes") String codes,
+                              @Param("now") java.time.LocalDateTime now, @Param("maxAttempts") int maxAttempts);
 
 
     /**

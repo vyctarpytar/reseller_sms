@@ -79,7 +79,10 @@ public class MsgMessageQueueArc {
     private UUID msgCreatedBy;
     private String msgCreatedByEmail;
     private UUID msgGroupId;
+    /** TRUE once the retry cron has given up on this row (attempts exhausted, or the one-shot Airtel fallback). */
     private Boolean msgSentRetried = Boolean.FALSE;
+    /** Earliest time the retry cron may try this row again (backoff); null = as soon as it fails. */
+    private LocalDateTime msgNextRetryAt;
 
     private String msgAccName;
     private String msgSenderIdName;

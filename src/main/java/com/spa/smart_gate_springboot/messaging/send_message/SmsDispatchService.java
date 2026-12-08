@@ -4,6 +4,7 @@ import com.spa.smart_gate_springboot.utils.SmsPages;
 
 import com.spa.smart_gate_springboot.account_setup.account.AccountService;
 import com.spa.smart_gate_springboot.messaging.send_message.safaricom_sdp.SafBulkService;
+import com.spa.smart_gate_springboot.utils.AppTime;
 import com.spa.smart_gate_springboot.utils.UniqueCodeGenerator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -120,10 +121,15 @@ public class SmsDispatchService {
         if (arcs == null || arcs.isEmpty()) return;
 
         stampForResend(arcs);
-        for (MsgMessageQueueArc arc : arcs) {
-            dispatchSend(arc); // never throws — one bad send must not abandon the rest of the batch
-        }
+        // Batched + parallel (Safaricom requests of up to safaricom.max-dataset-size, run on the bounded
+        // creditResendSendExecutor): a 500-row tick used to go out one carrier call at a time on the
+        // scheduler thread (~2 msg/s), so an outage backlog took hours to clear. Never throws.
+        dispatchBatch(arcs);
     }
+
+    /** Most attempts the retry cron makes per message before giving up (see markResendDispatching). */
+    @org.springframework.beans.factory.annotation.Value("${sms.retry.max-attempts:5}")
+    private int maxRetryAttempts;
 
     /** Phase 1 of {@link #resendBilledBatch}: fresh msgCodes in memory, one UPDATE for the lot. */
     private void stampForResend(List<MsgMessageQueueArc> arcs) {
@@ -140,7 +146,7 @@ public class SmsDispatchService {
             codes.add(msgCode);
         }
 
-        arcRepo.markResendDispatching(ids.toString(), codes.toString());
+        arcRepo.markResendDispatching(ids.toString(), codes.toString(), AppTime.now(), Math.max(1, maxRetryAttempts));
     }
 
     /**

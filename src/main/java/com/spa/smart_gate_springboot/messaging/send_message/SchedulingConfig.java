@@ -48,7 +48,7 @@ public class SchedulingConfig {
                fixedDelayString = "${sms.retry.interval-ms:5000}")
     public void retryFailedMessages() {
         List<MsgMessageQueueArc> batch = arcRepository.findRetryBatch(
-                RETRYABLE_STATUSES, AppTime.today().minusDays(2).atStartOfDay(), retryBatchSize);
+                RETRYABLE_STATUSES, AppTime.today().minusDays(2).atStartOfDay(), AppTime.now(), retryBatchSize);
         if (batch.isEmpty()) return;
 
         List<MsgMessageQueueArc> airtelFallback = new ArrayList<>();
