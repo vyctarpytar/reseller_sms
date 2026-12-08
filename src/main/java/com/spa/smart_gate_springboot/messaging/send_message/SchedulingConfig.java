@@ -30,7 +30,7 @@ public class SchedulingConfig {
     private final AiretelService airetelService;
     private final SmsDispatchService smsDispatchService;
     private final CreditRepository creditRepository;
-    private final QueueMsgService queueMsgService;
+    private final CreditResendService creditResendService;
 
     /** Statuses that mean "the send failed — try again". */
     private static final List<String> RETRYABLE_STATUSES =
@@ -124,7 +124,7 @@ public class SchedulingConfig {
             
             for (UUID accId : accountIds) {
                 try {
-                    queueMsgService.resendPendingSMSAccountCredit(accId);
+                    creditResendService.resendPendingSMSAccountCredit(accId);
                 } catch (Exception e) {
                     log.error("Failed to resend pending SMS for account {}: {}", accId, e.getMessage());
                 }

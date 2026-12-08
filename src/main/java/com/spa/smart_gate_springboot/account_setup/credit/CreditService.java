@@ -13,7 +13,6 @@ import com.spa.smart_gate_springboot.account_setup.wallet.WalletOwnerType;
 import com.spa.smart_gate_springboot.account_setup.wallet.WalletService;
 import com.spa.smart_gate_springboot.account_setup.wallet.WalletTxType;
 import com.spa.smart_gate_springboot.dto.Layers;
-import com.spa.smart_gate_springboot.messaging.send_message.QueueMsgService;
 import com.spa.smart_gate_springboot.user.Role;
 import com.spa.smart_gate_springboot.user.User;
 import com.spa.smart_gate_springboot.utils.AppTime;
@@ -45,7 +44,6 @@ public class CreditService {
     private final CreditRepository creditRepository;
     private final AccountService accountService;
     private final ResellerService resellerService;
-    private final QueueMsgService queueMsgService;
     private final InvoiceRepository invoiceRepository;
     private final GlobalUtils gu;
     private final WalletService walletService;
@@ -275,7 +273,10 @@ public class CreditService {
         recordAccountPurchaseUnitLegs(credit, rs, unitsLoaded, rs.getRsAllocatableUnit(),
                 gu.getDivide(newBal, accSmsPrice));
 
-        queueMsgService.resendPendingSMSAccountCredit(account.getAccId());
+        // Pending (PENDING_CREDIT) SMS are resent by SchedulingConfig.resendPendingSMSForCreditsLoadedToday
+        // within a minute of this top-up committing. Not called from here: inside this transaction the
+        // resend would join it (holding the account row lock across the whole backlog) and run before the
+        // new balance is even committed.
 
         response.setMessage("message", "Top of amount " + credit.getSmsPayAmount() + "  done successfully. New Balance : " + newBal, response);
 
@@ -408,7 +409,10 @@ public class CreditService {
                 gu.getDivide(newBal, accSmsPrice));
 
         save(credit);
-        queueMsgService.resendPendingSMSAccountCredit(account.getAccId());
+        // Pending (PENDING_CREDIT) SMS are resent by SchedulingConfig.resendPendingSMSForCreditsLoadedToday
+        // within a minute of this top-up committing. Not called from here: inside this transaction the
+        // resend would join it (holding the account row lock across the whole backlog) and run before the
+        // new balance is even committed.
 
         response.setMessage("message", "Top of amount " + credit.getSmsPayAmount() + "  done successfully. New Balance : " + newBal, response);
 
