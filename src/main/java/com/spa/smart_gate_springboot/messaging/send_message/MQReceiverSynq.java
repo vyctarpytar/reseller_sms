@@ -19,6 +19,8 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -35,11 +37,41 @@ public class MQReceiverSynq {
      */
     private final SendMetadataCache metadataCache;
 
+    /**
+     * Consumes the send queues in batches (up to {@code sms.listener.batch-size}, waiting at most
+     * {@code sms.listener.batch-receive-timeout-ms} to fill one). Each message is enriched and priced as
+     * before; then the batch is reserved per account in one transaction ({@link SmsDispatchService#reserveBatch})
+     * and sent with as few carrier requests as possible ({@link SmsDispatchService#dispatchBatchInline}) —
+     * one Safaricom request carries up to 50 SMS instead of one. Every delivery is acked on this thread in
+     * the finally block, never requeued: once an arc exists the DB-status retry cron owns it.
+     */
     @RabbitListener(queues = {MQConfig.SYNQ_QUEUE,MQConfig.QUEUE}, containerFactory = "smsListenerContainerFactory")
-    public void consumeMessage(Channel channel, Message message) {
-        receiver(message, channel);
+    public void consumeBatch(List<Message> messages, Channel channel) {
+        try {
+            List<MsgMessageQueueArc> arcs = new ArrayList<>(messages.size());
+            for (Message message : messages) {
+                try {
+                    MsgMessageQueueArc arc = prepare(message);
+                    if (arc != null) arcs.add(arc);
+                } catch (Exception em) {
+                    // Nothing persisted yet and a redelivery would loop on the same bad payload: log, ack.
+                    log.error("SMS processing failed for delivery {} (not persisted): {}",
+                            message.getMessageProperties().getDeliveryTag(), em.getMessage(), em);
+                }
+            }
+            if (arcs.isEmpty()) return;
+            List<MsgMessageQueueArc> reserved = smsDispatchService.reserveBatch(arcs);
+            if (!reserved.isEmpty()) {
+                smsDispatchService.dispatchBatchInline(reserved);
+            }
+        } catch (Exception e) {
+            log.error("SMS batch of {} failed: {}", messages.size(), e.getMessage(), e);
+        } finally {
+            for (Message message : messages) {
+                ack(channel, message.getMessageProperties().getDeliveryTag());
+            }
+        }
     }
-
 
     /**
      * Build the archive row for a send: copy the payload, stamp the stable idempotency key
@@ -67,79 +99,37 @@ public class MQReceiverSynq {
     }
 
 
-    private void receiver(Message message, Channel channel) {
-        long deliveryTag = message.getMessageProperties().getDeliveryTag();
-        MsgQueue msgQueue = null;
-        MsgMessageQueueArc arc = null;
-        try {
-            byte[] payload = message.getBody();
-            msgQueue = objectMapper.readValue(payload, MsgQueue.class);
-
-
-            if (TextUtils.isEmpty(msgQueue.getMsgMessage())) {
-                return; // nothing to send; the finally block still acks so it leaves the broker
-            }
-            if (TextUtils.isEmpty(msgQueue.getMsgSubMobileNo())) {
-                return; // no recipient; acked in finally
-            }
-            msgQueue.setMsgExternalId(String.valueOf(msgQueue.getMsgExternalId()));
-            msgQueue.setMsgClientDeliveryStatus("PENDING");
-            SendMetadataCache.AccountMeta acc = metadataCache.account(msgQueue.getMsgAccId());
-
-            //todo handle transactional to not use stop
-            if (!msgQueue.getMsgSenderId().contains("WasteCo_Ltd") && !msgQueue.getMsgSenderId().equalsIgnoreCase("WARETECH")){
-                if(!msgQueue.getMsgMessage().contains("STOP*")) {
-                    log.debug("add stop to message : {}",msgQueue.getMsgSenderId()); // hot path: once per SMS
-                    msgQueue.setMsgMessage(msgQueue.getMsgMessage() + "\nSTOP*456*9*5#");
-                }
-            }
-            msgQueue.setMsgAccName(acc.accName());
-
-            int no_of_msg = getNoOfMessage(msgQueue);
-            // Price comes off the account we already resolved above; the old getCostPerSMS(accId) re-read
-            // the very same row from the DB a second time for every single message.
-            BigDecimal totalCost = costPerSms(acc).multiply(new BigDecimal(no_of_msg));
-            msgQueue.setMsgPage(no_of_msg);
-            msgQueue.setMsgCostId(totalCost);
-
-            SendMetadataCache.ResellerMeta reseller = metadataCache.reseller(acc.resellerId());
-            msgQueue.setMsgResellerId(reseller.rsId());
-            msgQueue.setMsgResellerName(reseller.companyName());
-
-            arc = buildArc(msgQueue, reseller);
-
-            // Reserve-then-send, made idempotent: reserveAndDebit inserts the arc keyed by its unique
-            // msgDedupKey AND debits in one transaction. A RabbitMQ redelivery of the same message fails
-            // that insert (DataIntegrityViolationException) and is skipped here — no second debit, no
-            // second send. NO_CREDIT persists the arc as PENDING_CREDIT (cost recorded) so the resend-on-
-            // top-up flow can fund and send it in place; we never publish to the out-of-credit queue or
-            // write a second row. The carrier send runs OUTSIDE the reserve transaction.
-            try {
-                SmsDispatchService.Reservation outcome = smsDispatchService.reserveAndDebit(arc);
-                if (outcome == SmsDispatchService.Reservation.RESERVED) {
-                    smsDispatchService.dispatchSend(arc);
-                } else {
-                    log.info("[SMS] insufficient credit acc={} cost={} — persisted PENDING_CREDIT (dedup {})",
-                            arc.getMsgAccId(), totalCost, arc.getMsgDedupKey());
-                }
-            } catch (DataIntegrityViolationException duplicate) {
-                // Redelivery of an already-processed message — the arc already exists for this dedup key.
-                log.info("[SMS] duplicate delivery (dedup {}) — already processed, skipping", arc.getMsgDedupKey());
-            }
-
-        } catch (Exception em) {
-            // Once an arc is persisted, the DB-status retry cron owns the retry. Before that (an
-            // undeserializable payload or a failure during enrichment) there's no row to retry and
-            // nothing useful to requeue — a redelivery would just loop on the same bad payload — so we
-            // log loudly and let the finally block ack it off the broker.
-            log.error("SMS processing failed for delivery {} (arc persisted: {}): {}",
-                    deliveryTag, arc != null, em.getMessage(), em);
-        } finally {
-            // Always ack exactly once, on this consumer thread (which owns the Channel). The design is
-            // "ack-and-record; never requeue" — failures live on as DB rows for the retry cron, so a
-            // requeue would only double-debit/double-send (units are reserved up-front, not idempotent).
-            ack(channel, deliveryTag);
+    /**
+     * Deserialize, enrich and price one queued message into an (unsaved) archive row; null when there is
+     * nothing to send (no text or no recipient).
+     */
+    private MsgMessageQueueArc prepare(Message message) throws IOException {
+        MsgQueue msgQueue = objectMapper.readValue(message.getBody(), MsgQueue.class);
+        if (TextUtils.isEmpty(msgQueue.getMsgMessage()) || TextUtils.isEmpty(msgQueue.getMsgSubMobileNo())) {
+            return null;
         }
+        msgQueue.setMsgExternalId(String.valueOf(msgQueue.getMsgExternalId()));
+        msgQueue.setMsgClientDeliveryStatus("PENDING");
+        SendMetadataCache.AccountMeta acc = metadataCache.account(msgQueue.getMsgAccId());
+
+        //todo handle transactional to not use stop
+        if (!msgQueue.getMsgSenderId().contains("WasteCo_Ltd") && !msgQueue.getMsgSenderId().equalsIgnoreCase("WARETECH")){
+            if(!msgQueue.getMsgMessage().contains("STOP*")) {
+                msgQueue.setMsgMessage(msgQueue.getMsgMessage() + "\nSTOP*456*9*5#");
+            }
+        }
+        msgQueue.setMsgAccName(acc.accName());
+
+        int no_of_msg = getNoOfMessage(msgQueue);
+        // Price comes off the account already resolved above (cached) — never a second read of the row.
+        BigDecimal totalCost = costPerSms(acc).multiply(new BigDecimal(no_of_msg));
+        msgQueue.setMsgPage(no_of_msg);
+        msgQueue.setMsgCostId(totalCost);
+
+        SendMetadataCache.ResellerMeta reseller = metadataCache.reseller(acc.resellerId());
+        msgQueue.setMsgResellerId(reseller.rsId());
+        msgQueue.setMsgResellerName(reseller.companyName());
+        return buildArc(msgQueue, reseller);
     }
 
     /** Ack a delivery on the consumer thread that owns the Channel — exactly once, never throwing. */

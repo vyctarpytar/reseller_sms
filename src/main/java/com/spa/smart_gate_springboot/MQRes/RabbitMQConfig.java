@@ -52,6 +52,14 @@ public class RabbitMQConfig {
     @Value("${sms.listener.max-concurrency:32}")
     private int smsMaxConcurrency;
 
+    /** Most messages one send consumer processes together (one Safaricom request carries up to 50). */
+    @Value("${sms.listener.batch-size:50}")
+    private int smsBatchSize;
+
+    /** Longest a send consumer waits to fill a batch before processing what it has. */
+    @Value("${sms.listener.batch-receive-timeout-ms:200}")
+    private long smsBatchReceiveTimeoutMs;
+
     /** Same, for the DLR listener — carriers post back roughly one DLR per sent SMS, so it has to scale in step. */
     @Value("${dlr.listener.concurrency:8}")
     private int dlrConcurrency;
@@ -118,7 +126,15 @@ public class RabbitMQConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setConcurrentConsumers(smsConcurrency);
         factory.setMaxConcurrentConsumers(smsMaxConcurrency);
-        factory.setPrefetchCount(1);
+        // Batch consumption (MQReceiverSynq.consumeBatch): each consumer takes up to smsBatchSize messages,
+        // waiting at most smsBatchReceiveTimeoutMs to fill a batch, so a quiet queue adds at most that much
+        // latency. Prefetch = batch size, so backpressure is still bounded: a stalled carrier pins one
+        // batch per consumer, never a growing backlog.
+        factory.setBatchListener(true);
+        factory.setConsumerBatchEnabled(true);
+        factory.setBatchSize(smsBatchSize);
+        factory.setPrefetchCount(smsBatchSize);
+        factory.setReceiveTimeout(smsBatchReceiveTimeoutMs);
         factory.setTaskExecutor(smsListenerTaskExecutor());
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setDefaultRequeueRejected(false);

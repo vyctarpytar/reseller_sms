@@ -95,6 +95,90 @@ public class SmsDispatchService {
     }
 
     /**
+     * Batch form of {@link #reserveAndDebit} for the send consumer: per account, insert all of its arcs and
+     * debit their TOTAL in ONE short transaction — one {@code jsc_accounts} row lock per account per batch
+     * instead of one per SMS, which is what serialised a single-account blast. If the account can't cover
+     * the whole group, or the group hits a duplicate dedup key, that transaction rolls back and the group
+     * falls back to {@link #reserveAndDebit} one message at a time — so partial credit (send what the
+     * balance covers, park the rest PENDING_CREDIT) and redelivery dedup behave exactly as before.
+     *
+     * @return the arcs that were inserted AND debited — the caller sends these. Never throws for a
+     *         duplicate; other failures of one account's group are logged and that group is skipped.
+     */
+    public List<MsgMessageQueueArc> reserveBatch(List<MsgMessageQueueArc> arcs) {
+        List<MsgMessageQueueArc> reserved = new ArrayList<>(arcs.size());
+        java.util.Map<java.util.UUID, List<MsgMessageQueueArc>> byAccount = new java.util.LinkedHashMap<>();
+        for (MsgMessageQueueArc arc : arcs) {
+            byAccount.computeIfAbsent(arc.getMsgAccId(), k -> new ArrayList<>()).add(arc);
+        }
+        for (java.util.Map.Entry<java.util.UUID, List<MsgMessageQueueArc>> e : byAccount.entrySet()) {
+            List<MsgMessageQueueArc> group = e.getValue();
+            if (group.size() > 1 && reserveGroup(e.getKey(), group)) {
+                reserved.addAll(group);
+                continue;
+            }
+            for (MsgMessageQueueArc arc : group) {
+                arc.setMsgId(null); // a rolled-back group insert leaves generated ids on the objects
+                try {
+                    if (reserveAndDebit(arc) == Reservation.RESERVED) {
+                        reserved.add(arc);
+                    } else {
+                        log.info("[SMS] insufficient credit acc={} cost={} — persisted PENDING_CREDIT (dedup {})",
+                                arc.getMsgAccId(), arc.getMsgCostId(), arc.getMsgDedupKey());
+                    }
+                } catch (DataIntegrityViolationException duplicate) {
+                    log.info("[SMS] duplicate delivery (dedup {}) — already processed, skipping", arc.getMsgDedupKey());
+                } catch (Exception ex) {
+                    log.error("[SMS] reserve failed for dedup {} acc {}: {}", arc.getMsgDedupKey(), arc.getMsgAccId(),
+                            ex.getMessage(), ex);
+                }
+            }
+        }
+        return reserved;
+    }
+
+    /** All-or-nothing insert + debit of one account's group. False (rolled back) when it can't all go. */
+    private boolean reserveGroup(java.util.UUID accId, List<MsgMessageQueueArc> group) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (MsgMessageQueueArc arc : group) total = total.add(arc.getMsgCostId());
+        final BigDecimal cost = total;
+        try {
+            return Boolean.TRUE.equals(new TransactionTemplate(transactionManager).execute(s -> {
+                arcRepo.saveAll(group);
+                arcRepo.flush(); // a duplicate dedup key surfaces here
+                if (!accountService.tryDebitAccountMsgBal(accId, cost)) {
+                    s.setRollbackOnly();
+                    return false;
+                }
+                group.forEach(a -> a.setMsgStatus("PENDING_PROCESSING"));
+                return true;
+            }));
+        } catch (DataIntegrityViolationException duplicate) {
+            return false; // per-message fallback skips the duplicate(s) and reserves the rest
+        }
+    }
+
+    /**
+     * Send already-billed arcs ON THE CALLING THREAD: Safaricom-bound arcs in requests of up to
+     * {@code safaricom.max-dataset-size}, Tanzanian (SMPP) and Airtel-routed arcs one by one. Used by the send
+     * consumer, whose thread is its own unit of concurrency. Never throws.
+     */
+    public void dispatchBatchInline(List<MsgMessageQueueArc> arcs) {
+        List<MsgMessageQueueArc> safaricom = new ArrayList<>(arcs.size());
+        for (MsgMessageQueueArc arc : arcs) {
+            if (safBulkService.isSafaricomBatchable(arc)) {
+                safaricom.add(arc);
+            } else {
+                dispatchSend(arc);
+            }
+        }
+        int max = safBulkService.maxDataSetSize();
+        for (int i = 0; i < safaricom.size(); i += max) {
+            sendSafaricomChunk(List.copyOf(safaricom.subList(i, Math.min(i + max, safaricom.size()))));
+        }
+    }
+
+    /**
      * Re-send an arc that was ALREADY billed on its first attempt (the retry-cron path). No re-debit —
      * units stay reserved. A fresh {@code msgCode} is minted so the new attempt's DLRs correlate to it,
      * and {@code msgSentRetried} is set so the cron retries each message at most once.
