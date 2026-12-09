@@ -60,6 +60,15 @@ public class SafaricomRestBulkService {
         List<DsdpBulkDataSet> dataSets = new ArrayList<>(msgs.size());
         List<String> msgCodes = new ArrayList<>(msgs.size());
         for (MsgMessageQueueArc msg : msgs) {
+            // One malformed number makes DSDP reject the WHOLE request (HTTP 403 "partnerId is required"),
+            // which sank all 41 messages of a CSV batch. Validate before batching: a bad number fails alone,
+            // final (retried=true) so the retry cron never picks it up again.
+            if (!isValidMsisdn(msg.getMsgSubMobileNo())) {
+                log.error("[DSDP] invalid MSISDN, not sent: msgCode={} msisdn={}", msg.getMsgCode(), msg.getMsgSubMobileNo());
+                msgMessageQueueArcRepository.markInvalidNumber(msg.getMsgCode(),
+                        "INVALID_MSISDN: expected 12 digits (254XXXXXXXXX), got '" + msg.getMsgSubMobileNo() + "'");
+                continue;
+            }
             try {
                 dataSets.add(toDataSet(msg));
                 msgCodes.add(msg.getMsgCode());
@@ -116,6 +125,15 @@ public class SafaricomRestBulkService {
                     msgCodes.size(), res.code(), statusCode, carrierMillis);
         }
         updateMessageStatus(success, msgCodes, res.code(), statusCode);
+    }
+
+    /** DSDP wants the full MSISDN: exactly 12 digits (254 + 9). */
+    static boolean isValidMsisdn(String msisdn) {
+        if (msisdn == null || msisdn.length() != 12) return false;
+        for (int i = 0; i < 12; i++) {
+            if (!Character.isDigit(msisdn.charAt(i))) return false;
+        }
+        return true;
     }
 
     private DsdpBulkDataSet toDataSet(MsgMessageQueueArc msg) {

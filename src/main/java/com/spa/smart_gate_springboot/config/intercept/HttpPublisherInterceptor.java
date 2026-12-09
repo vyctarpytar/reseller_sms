@@ -26,8 +26,8 @@ public class HttpPublisherInterceptor implements Interceptor {
 
     private static final String CF_RAY_HTTP_HEADER = "cf-ray";
 
-    private static final String HTTP_REQUEST_RESPONSE = "HTTP-OUT REQUEST: [{}] with body [{}], RESPONSE: status [{}] body [{}]";
-    private static final String ERROR_HTTP_REQUEST_RESPONSE = "HTTP-OUT REQUEST: [{}] with body [{}], RESPONSE: exception [{}]";
+    private static final String HTTP_REQUEST_RESPONSE = "HTTP-OUT REQUEST: [{}] ({} bytes), RESPONSE: status [{}] body [{}]";
+    private static final String ERROR_HTTP_REQUEST_RESPONSE = "HTTP-OUT REQUEST: [{}] ({} bytes), RESPONSE: exception [{}]";
     private static final String ERROR_REQUEST_URL_NOT_DEFINED = "Request URL Not Defined";
     private static final String ERROR_REQUEST_BODY_NOT_DEFINED = "Request Body Not Defined";
 
@@ -53,7 +53,9 @@ public class HttpPublisherInterceptor implements Interceptor {
 
         final Request request = buildRequest(chain);
         final String requestUrl = getRequestUrl(request);
-        final String requestBody = getRequestBody(request);
+        // Size only: the body holds recipients' numbers and message text, and a 41-message batch made one
+        // log line of several KB. The carrier's response body (the actual reason) is still logged.
+        final String requestBody = String.valueOf(getRequestBody(request).length());
 
         try {
 
@@ -79,7 +81,7 @@ public class HttpPublisherInterceptor implements Interceptor {
                     ERROR_HTTP_REQUEST_RESPONSE,
                     requestUrl,
                     requestBody,
-                    ExceptionUtils.getStackTrace(throwable));
+                    throwable.toString());
 
             throw new IllegalStateException(throwable);
         }

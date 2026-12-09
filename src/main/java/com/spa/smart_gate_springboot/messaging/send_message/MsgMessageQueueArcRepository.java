@@ -345,6 +345,23 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
     void updateInitialReceiveNote(@Param("msgStatus") String msgStatus, @Param("msgStatusCode") int msgStatusCode, @Param("msgCode") List<String> msgCode, @Param("msgResponse") String msgResponse);
 
 
+    /**
+     * A message whose number can never be sent: ERROR with the reason, and {@code msg_sent_retried = true}
+     * so the retry cron's {@code IS NOT TRUE} filter never picks it up again.
+     */
+    @Modifying
+    @Transactional
+    @Query(nativeQuery = true, value = """
+              update msg.message_queue_arc
+              set msg_status = 'ERROR',
+                  msg_status_code = 0,
+                  msg_Status_desc = :reason,
+                  msg_sent_retried = true
+              where msg_code = :msgCode
+                          and msg_status = 'PENDING_PROCESSING'
+            """)
+    void markInvalidNumber(@Param("msgCode") String msgCode, @Param("reason") String reason);
+
     /** The {@code smpp:…} dedup key(s) of the arc row a DLR just updated — empty for non-SMPP sends. */
     @Query(nativeQuery = true, value = """
               select msg_dedup_key from msg.message_queue_arc
