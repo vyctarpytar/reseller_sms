@@ -50,6 +50,11 @@ function SentSmsList() {
   // Mobile-only: tapping a summary card opens this record in a details/preview
   // modal (desktop shows the full text inline, so it has no need for this).
   const [previewRecord, setPreviewRecord] = useState(null);
+  // Desktop: clicking an ERROR badge shows why the message failed.
+  const [errorRecord, setErrorRecord] = useState(null);
+  const isErrorStatus = (s) => String(s ?? "").toUpperCase().includes("ERROR");
+  const reasonOf = (r) =>
+    r?.msgStatusDesc || r?.msgErrorDesc || "No reason was recorded for this message.";
 
   const truncateText = (text, maxLength) => {
     if (text?.length > maxLength) {
@@ -118,7 +123,19 @@ function SentSmsList() {
       title: "Status",
       render: (item) => (
         <div className="flex items-center justify-center">
-          <StatusBadge value={item?.msgStatus} />
+          {isErrorStatus(item?.msgStatus) ? (
+            <Tooltip title="Click to see the error reason">
+              <button
+                type="button"
+                className="cursor-pointer"
+                onClick={() => setErrorRecord(item)}
+              >
+                <StatusBadge value={item?.msgStatus} />
+              </button>
+            </Tooltip>
+          ) : (
+            <StatusBadge value={item?.msgStatus} />
+          )}
         </div>
       ),
       width: "10%",
@@ -449,6 +466,26 @@ function SentSmsList() {
       />
 
       <Modal
+        open={!!errorRecord}
+        onCancel={() => setErrorRecord(null)}
+        footer={null}
+        centered
+        title="Error reason"
+      >
+        {errorRecord && (
+          <div className="space-y-3">
+            <p className="font-semibold text-[15px]">{addSpaces(errorRecord?.msgSubMobileNo)}</p>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800 whitespace-pre-wrap break-words">
+              {reasonOf(errorRecord)}
+            </div>
+            {errorRecord?.msgSendAttempts != null && (
+              <p className="text-[12px] text-muted">Send attempts: {errorRecord.msgSendAttempts}</p>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         open={!!previewRecord}
         onCancel={() => setPreviewRecord(null)}
         footer={null}
@@ -467,6 +504,13 @@ function SentSmsList() {
             <div className="rounded-lg border border-[#E5E0DA] bg-[#F7F5F2] p-3 text-[13px] leading-relaxed text-primary whitespace-pre-wrap break-words">
               {previewRecord?.msgMessage || "—"}
             </div>
+
+            {isErrorStatus(previewRecord?.msgStatus) && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800 break-words">
+                <p className="text-[10px] uppercase tracking-wider mb-1">Error reason</p>
+                {reasonOf(previewRecord)}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-x-4 gap-y-3">
               {[

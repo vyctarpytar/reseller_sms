@@ -66,7 +66,7 @@ public class SafaricomRestBulkService {
             if (!isValidMsisdn(msg.getMsgSubMobileNo())) {
                 log.error("[DSDP] invalid MSISDN, not sent: msgCode={} msisdn={}", msg.getMsgCode(), msg.getMsgSubMobileNo());
                 msgMessageQueueArcRepository.markInvalidNumber(msg.getMsgCode(),
-                        "INVALID_MSISDN: expected 12 digits (254XXXXXXXXX), got '" + msg.getMsgSubMobileNo() + "'");
+                        "INVALID_MSISDN: expected 254[71]XXXXXXXX (12 digits), got '" + msg.getMsgSubMobileNo() + "'");
                 continue;
             }
             try {
@@ -80,7 +80,18 @@ public class SafaricomRestBulkService {
             }
         }
         if (dataSets.isEmpty()) return;
+        submit(dataSets, msgCodes, accessToken);
+    }
 
+    /**
+     * POST one request. DSDP rejects a WHOLE request when any entry fails its validation (HTTP 403
+     * "partnerId is required", or SC0039), whatever the entry's problem is, so a single bad message used to
+     * sink a batch of 50 and the retry cron then re-sent the same poisoned batch. On such a rejection the
+     * batch is split in half and each half re-sent; the valid messages get through and the culprit ends up
+     * alone, where it is marked ERROR with the carrier's reason. Only validation rejections are split: a
+     * timeout or 5xx is ambiguous (the carrier may have accepted it), and re-sending could duplicate.
+     */
+    private void submit(List<DsdpBulkDataSet> dataSets, List<String> msgCodes, String accessToken) throws Exception {
         SafaricomRestSendRequest request = SafaricomRestSendRequest.builder()
                 .timeStamp(System.currentTimeMillis())
                 .dataSet(dataSets)
@@ -115,26 +126,40 @@ public class SafaricomRestBulkService {
             safaricomRestAuthService.evictTokens();
         }
 
+        boolean rejected = res.code() == 403 || "SC0039".equalsIgnoreCase(statusCode);
+        if (rejected && dataSets.size() > 1) {
+            int mid = dataSets.size() / 2;
+            log.warn("[DSDP] request of {} rejected (HTTP {} {}) — splitting to isolate the offending message",
+                    dataSets.size(), res.code(), statusCode);
+            submit(new ArrayList<>(dataSets.subList(0, mid)), new ArrayList<>(msgCodes.subList(0, mid)), accessToken);
+            submit(new ArrayList<>(dataSets.subList(mid, dataSets.size())), new ArrayList<>(msgCodes.subList(mid, msgCodes.size())), accessToken);
+            return;
+        }
+
         boolean success = res.isSuccessful()
                 && AppUtils.BULK_SMS_SEND_SUCCESS_STATUS_CODE.equalsIgnoreCase(statusCode);
         if (success) {
             log.info("[DSDP] sent size={} msgCode={} carrierMs={} status={} statusCode={}",
                     msgCodes.size(), msgCodes.get(0), carrierMillis, body.getStatus(), statusCode);
         } else {
-            log.error("[DSDP] Send failed — size={} HTTP {} statusCode={} carrierMs={}",
-                    msgCodes.size(), res.code(), statusCode, carrierMillis);
+            log.error("[DSDP] Send failed — size={} HTTP {} statusCode={} carrierMs={} msgCode={}",
+                    msgCodes.size(), res.code(), statusCode, carrierMillis, msgCodes.get(0));
         }
-        updateMessageStatus(success, msgCodes, res.code(), statusCode);
+        // A message rejected on its own keeps the carrier's wording, which is what the Sent screen shows.
+        String reason = (!success && rejected && body != null && !TextUtils.isEmpty(body.getMessage()))
+                ? statusCode + ": " + body.getMessage() : statusCode;
+        updateMessageStatus(success, msgCodes, res.code(), reason);
     }
 
-    /** DSDP wants the full MSISDN: exactly 12 digits (254 + 9). */
+    /**
+     * DSDP wants a Kenyan MSISDN: 254 + 9 digits starting 7 or 1. Length alone is not enough: "245720770620"
+     * (254 typed as 245) is 12 digits and still made Safaricom reject its whole batch with SC0039.
+     */
     static boolean isValidMsisdn(String msisdn) {
-        if (msisdn == null || msisdn.length() != 12) return false;
-        for (int i = 0; i < 12; i++) {
-            if (!Character.isDigit(msisdn.charAt(i))) return false;
-        }
-        return true;
+        return msisdn != null && KE_MSISDN.matcher(msisdn).matches();
     }
+
+    private static final java.util.regex.Pattern KE_MSISDN = java.util.regex.Pattern.compile("^254[71]\\d{8}$");
 
     private DsdpBulkDataSet toDataSet(MsgMessageQueueArc msg) {
         SendMetadataCache.SenderMeta shortcodeSetup = metadataCache.sender(

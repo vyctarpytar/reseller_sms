@@ -72,6 +72,9 @@ public class MsgMessageQueueArc {
     private String msgErrorCode;
     @Column(length = 10000)
     private String msgErrorDesc;
+    /** Why the carrier send failed (or its status text); written by the send/retry SQL. Shown on the Sent screen. */
+    @Column(columnDefinition = "text")
+    private String msgStatusDesc;
     /** Same instant as {@link #msgCreatedDate}; kept for the legacy reports that read it. */
     private LocalDateTime msgCreatedTime;
     private String msgWhyResent;

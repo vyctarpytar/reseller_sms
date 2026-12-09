@@ -8,6 +8,8 @@ import { numberWithCommas } from "../../utils";
 // PENDING_DELIVERY or DeliveryImpossible aren't mistaken for a delivery.
 const bucketOf = (status = "") => {
   const k = String(status).toUpperCase().trim();
+  // A blacklisted number is a successful send: the platform handled it, the recipient opted out.
+  if (k.includes("BLACKLIST")) return "delivered";
   // In-progress / queued (PENDING_CREDIT, PENDING_DELIVERY, PENDING_PROCESSING, …)
   if (
     k.includes("PEND") ||
@@ -17,7 +19,7 @@ const bucketOf = (status = "") => {
   )
     return "pending";
   // Non-delivery / errors (FAILED, ERROR, AbsentSubscriber, DeliveryImpossible,
-  // InvalidMsisdn, Network Failure, SenderName Blacklisted, RS_CREDIT_ISSUE, …)
+  // InvalidMsisdn, Network Failure, RS_CREDIT_ISSUE, …)
   if (
     k.includes("FAIL") ||
     k.includes("INVALID") ||
@@ -28,7 +30,6 @@ const bucketOf = (status = "") => {
     k.includes("EXCEPTION") ||
     k.includes("ERROR") ||
     k.includes("ABSENT") ||
-    k.includes("BLACKLIST") ||
     k.includes("CREDIT_ISSUE") ||
     k.includes("OUTCRED")
   )

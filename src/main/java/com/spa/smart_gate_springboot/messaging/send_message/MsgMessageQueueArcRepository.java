@@ -19,9 +19,7 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
              SELECT * FROM msg.message_queue_arc
              WHERE 1=1 and (case when   cast(:msgAccId as UUID) is not null then  msg_acc_id =  cast(:msgAccId as UUID)  else 1=1 end )
                    AND (case when cast ( :msgGrpId as UUID) IS not NULL then   msg_group_id = cast ( :msgGrpId as UUID)  else 1=1 end)
-             AND ( case when   cast ( :msgCreatedDate as DATE)   is not null then (msg_created_date >= cast(:msgCreatedDate as date) and msg_created_date < cast(:msgCreatedDate as date) + 1) else 1=1 end )
-             AND ( case when   cast ( :msgDateFrom as DATE)   is not null and  cast ( :msgDateTo as DATE)   is not null  
-                             then (msg_created_date >= cast(:msgDateFrom as date) and msg_created_date < cast(:msgDateTo as date) + 1)  else 1=1 end )
+             AND msg_created_date >= :fromTs AND msg_created_date < :toTs
             AND (case when :msgStatus IS not  NULL then  msg_status = :msgStatus else 1=1 end )
             AND ( cast(:msgStatusCsv as text) IS NULL OR msg_status = ANY(string_to_array(:msgStatusCsv, ',')) )
             AND (case when :msgMessage IS not  NULL then  msg_message ilike :msgMessage else 1=1 end )
@@ -31,11 +29,10 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                   exists(select 1 from js_core.reseller where  msg_reseller_id = rs_id and ( rs_id =:msgResellerId or rs_created_by =:msgResellerId )) else 1=1 end )
             """, nativeQuery = true)
     Page<MsgMessageQueueArc> findByMessagesArcFilters(@Param("msgAccId") UUID msgAccId, @Param("msgResellerId") UUID msgResellerId, @Param("msgGrpId") UUID msgGrpId,
-                                                      @Param("msgCreatedDate") Date msgCreatedDate,
+                                                      @Param("fromTs") java.time.LocalDateTime fromTs,
+                                                      @Param("toTs") java.time.LocalDateTime toTs,
                                                       @Param("msgStatus") String msgStatus, @Param("msgStatusCsv") String msgStatusCsv, @Param("msgSubmobileNo") String msgSubmobileNo, @Param("msgMessage") String msgMessage,
                                                       @Param("msgSenderName") String msgSenderName,
-                                                      @Param("msgDateFrom") Date msgDateFrom,
-                                                      @Param("msgDateTo") Date msgDateTo,
                                                       Pageable pageable);
 
 

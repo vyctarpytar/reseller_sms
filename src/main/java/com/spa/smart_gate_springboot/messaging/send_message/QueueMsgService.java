@@ -41,6 +41,7 @@ import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -281,6 +282,32 @@ public class QueueMsgService {
         return String.join(",", statuses);
     }
 
+    /**
+     * The [from, toExclusive) window for the list/excel query, as plain bounds. They used to be optional
+     * {@code CASE WHEN :d IS NOT NULL ...} predicates, which Postgres cannot turn into an index range under
+     * a cached generic plan: the page's {@code count(*)} scanned the whole 2 GB archive (18 s for TOP with
+     * no filter, 2.3 s even for one day). Always-present bounds keep it on the created-date index.
+     * <p>
+     * With no date and nothing else narrowing the list (account, group, number, text), the window defaults
+     * to the last 7 days, like the summary cards above it; any such filter keeps the old all-time default.
+     */
+    private static LocalDateTime[] messageDateRange(FilterDto f) {
+        if (f.getMsgCreatedDate() != null) {
+            LocalDateTime d = AppTime.toLocal(f.getMsgCreatedDate()).toLocalDate().atStartOfDay();
+            return new LocalDateTime[]{d, d.plusDays(1)};
+        }
+        if (f.getMsgCreatedFrom() != null && f.getMsgCreatedTo() != null) {
+            return new LocalDateTime[]{
+                    AppTime.toLocal(f.getMsgCreatedFrom()).toLocalDate().atStartOfDay(),
+                    AppTime.toLocal(f.getMsgCreatedTo()).toLocalDate().plusDays(1).atStartOfDay()};
+        }
+        boolean narrowed = f.getMsgAccId() != null || f.getMsgGrpId() != null
+                || !TextUtils.isEmpty(f.getMsgSubmobileNo()) || !TextUtils.isEmpty(f.getMsgMessage());
+        LocalDateTime start = narrowed ? LocalDateTime.of(2000, 1, 1, 0, 0)
+                : AppTime.today().minusDays(6).atStartOfDay();
+        return new LocalDateTime[]{start, LocalDateTime.of(2100, 1, 1, 0, 0)};
+    }
+
     public StandardJsonResponse findByMessagesArcFilters(FilterDto filterDto) {
         if (filterDto.getLimit() == 0) filterDto.setLimit(10);
         filterDto.setSortColumn("msg_created_date");
@@ -293,9 +320,9 @@ public class QueueMsgService {
             filterDto.setMsgMessage("%" + filterDto.getMsgMessage() + "%");
         }
 
-        log.info("msg date from: {} to: {} ", filterDto.getMsgCreatedFrom(), filterDto.getMsgCreatedTo());
+        LocalDateTime[] range = messageDateRange(filterDto);
 
-        Page<MsgMessageQueueArc> list = arcRepository.findByMessagesArcFilters(filterDto.getMsgAccId(), filterDto.getMsgResellerId(), filterDto.getMsgGrpId(), filterDto.getMsgCreatedDate(), filterDto.getMsgStatus(), msgStatusCsv(filterDto), filterDto.getMsgSubmobileNo(), filterDto.getMsgMessage(), filterDto.getMsgSenderId(), filterDto.getMsgCreatedFrom(), filterDto.getMsgCreatedTo(), pageable);
+        Page<MsgMessageQueueArc> list = arcRepository.findByMessagesArcFilters(filterDto.getMsgAccId(), filterDto.getMsgResellerId(), filterDto.getMsgGrpId(), range[0], range[1], filterDto.getMsgStatus(), msgStatusCsv(filterDto), filterDto.getMsgSubmobileNo(), filterDto.getMsgMessage(), filterDto.getMsgSenderId(), pageable);
 
         StandardJsonResponse resp = new StandardJsonResponse();
         resp.setData("result", list.getContent(), resp);
@@ -353,6 +380,7 @@ public class QueueMsgService {
             CellStyle dateCellStyle = workbook.createCellStyle();
             dateCellStyle.setDataFormat(workbook.createDataFormat().getFormat("yyyy-MM-dd HH:mm:ss"));
 
+            LocalDateTime[] range = messageDateRange(filterDto);
             // Process data in batches
             while (hasMore && totalProcessed < filterDto.getLimit()) {
                 // Fixed page size so page N really starts at N*pageSize (shrinking the last page's size
@@ -367,14 +395,12 @@ public class QueueMsgService {
                         filterDto.getMsgAccId(),
                         filterDto.getMsgResellerId(),
                         filterDto.getMsgGrpId(),
-                        filterDto.getMsgCreatedDate(),
+                        range[0], range[1],
                         filterDto.getMsgStatus(),
                         msgStatusCsv(filterDto),
                         filterDto.getMsgSubmobileNo(),
                         filterDto.getMsgMessage(),
                         filterDto.getMsgSenderId(),
-                        filterDto.getMsgCreatedFrom(),
-                        filterDto.getMsgCreatedTo(),
                         pageable
                 );
 
