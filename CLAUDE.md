@@ -76,6 +76,11 @@ system_id → account for 30 min). SMPP 3.4 limits: system_id ≤ 15 chars, pass
 **Reports**: daily and status usage read `msg.rpt_daily_status` (`DailyStatusSummaryService`, rebuilt
 every 2 min / 30 min / nightly). Never aggregate the raw arc per click.
 
+**Status list**: the status dropdown reads `msg.msg_status_catalog` through `MsgStatusService` (cached;
+seeded after boot and every 30 min by hopping the `msg_status` index; code that stores a carrier-supplied
+status calls `register`). Never `SELECT DISTINCT msg_status` on the arc: it took 7.5 s warm, 20 s+ under
+load, and tripped the Hikari leak warning on every page load.
+
 ### Wallet: see [WALLET_DEPLOYMENT.md](WALLET_DEPLOYMENT.md), whose money-flow table is authoritative
 
 `cash_wallet` (one per reseller plus `TOP_PLATFORM`, `@Version`) and `cash_wallet_transaction`, an

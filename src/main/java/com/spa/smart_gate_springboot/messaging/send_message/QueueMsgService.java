@@ -63,6 +63,7 @@ public class QueueMsgService {
     private final AccountService accountService;
     private final MsgDeliveryRepository msgDeliveryRepository;
     private final SmsDispatchService smsDispatchService;
+    private final MsgStatusService msgStatusService;
 
     public static boolean isValidPhoneNumber(String phoneNumber) {
         if (phoneNumber == null || phoneNumber.isBlank()) {
@@ -330,16 +331,14 @@ public class QueueMsgService {
         return resp;
     }
 
+    /**
+     * Statuses for the filter dropdown, from the cached {@code msg_status_catalog} (see
+     * {@link MsgStatusService}) — never a DISTINCT over the arc. Not tenant-scoped: it is a list of
+     * status names, not message data.
+     */
     public StandardJsonResponse getDistinctMsgStatuses(User user) {
         StandardJsonResponse response = new StandardJsonResponse();
-        List<String> msgQueues = new ArrayList<>();
-        if (user.getLayer().equals(Layers.ACCOUNT)) {
-            msgQueues = arcRepository.findDistinctMsgStatus(user.getUsrAccId(), null);
-        } else if (user.getLayer().equals(Layers.RESELLER)) {
-            msgQueues = arcRepository.findDistinctMsgStatus(null, user.getUsrResellerId());
-        } else if (user.getLayer().equals(Layers.TOP)) {
-            msgQueues = arcRepository.findDistinctMsgStatus(null, null);
-        }
+        List<String> msgQueues = msgStatusService.all();
         response.setData("result", msgQueues, response);
         response.setTotal(msgQueues.size());
         return response;

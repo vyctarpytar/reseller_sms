@@ -10,6 +10,7 @@ import com.spa.smart_gate_springboot.account_setup.senderId.MsnProvider;
 import com.spa.smart_gate_springboot.account_setup.senderId.ShortCodeService;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArc;
 import com.spa.smart_gate_springboot.messaging.send_message.MsgMessageQueueArcRepository;
+import com.spa.smart_gate_springboot.messaging.send_message.MsgStatusService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,7 @@ public class AiretelService {
     private final MsgMessageQueueArcRepository arcRepository;
     private final AirtelNumberRepository airtelNumberRepository;
     private final RestTemplate restTemplate;
+    private final MsgStatusService msgStatusService;
     private final ObjectProvider<AccountService> accountServiceProvider;
     private final ObjectProvider<ShortCodeService> shortCodeServiceProvider;
 
@@ -150,6 +152,7 @@ public class AiretelService {
         List<MsgMessageQueueArc> arcList = arcRepository.findByMsgCode(callBackResp.getMessageId());
         for (MsgMessageQueueArc arc  : arcList){
             arc.setMsgStatus(callBackResp.deliveryDescription);
+            msgStatusService.register(callBackResp.deliveryDescription);
             arc.setMsgClientDeliveryStatus("PENDING");
             arc.setMsgRetryCount(0);
             arcRepository.save(arc);
@@ -250,6 +253,7 @@ public class AiretelService {
             msgMessageQueueArc.setMsgCreatedDate(AppTime.now());
             msgMessageQueueArc.setMsgCreatedTime(AppTime.now());
             msgMessageQueueArc.setMsgStatus(responsee.responses.get(0).responseDescription);
+            msgStatusService.register(responsee.responses.get(0).responseDescription);
             msgMessageQueueArc.setMsgDeliveredDate(AppTime.now());
             msgMessageQueueArc.setMsgClientDeliveryStatus("PENDING");
             msgMessageQueueArc.setMsgRetryCount(0);

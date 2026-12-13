@@ -36,17 +36,6 @@ public interface MsgMessageQueueArcRepository extends JpaRepository<MsgMessageQu
                                                       Pageable pageable);
 
 
-    @Query(value = """
-            SELECT DISTINCT m.msg_status FROM msg.message_queue_arc m 
-            where
-                 1= 1 
-                 and case when cast( :msgAccId as UUID) is not null then   msg_acc_id = cast(:msgAccId as UUID) else 1=1 end
-                 and case when cast( :perReseller as UUID) is not null then   
-                     exists(select 1 from js_core.jsc_accounts where acc_id = msg_acc_id and acc_reseller_id =  cast(:perReseller as UUID) )
-                     else 1=1 end
-            """, nativeQuery = true)
-    List<String> findDistinctMsgStatus(@Param("msgAccId") UUID msgAccId, @Param("perReseller") UUID perReseller);
-
 
     @Query(value = """
             SELECT  TO_CHAR(msg_created_date, 'HH24:MI') as  msg_created_date,msg_status, cast( count(*) as int ) as msg_count
