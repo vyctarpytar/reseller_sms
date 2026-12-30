@@ -20,8 +20,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * rows and re-aggregate, in one transaction — so readers always see a consistent day and there is no
  * per-message bookkeeping on the hot send/DLR paths.
  *
- * <p>Statuses keep changing after the send: DLRs land minutes to ~48h later, and the retry cron,
- * Airtel fallback and resend-on-credit rewrite rows up to 3 days old. Hence the cadences, which never
+ * <p>Statuses keep changing after the send: DLRs land minutes to ~48h later, and the retry cron
+ * and resend-on-credit rewrite rows up to 3 days old. Hence the cadences, which never
  * overlap: today and yesterday every 2 minutes (what the reports show is at most that stale), the six
  * days before that every 30 minutes, back to 35 days nightly. The first boot on an empty table
  * backfills all history.

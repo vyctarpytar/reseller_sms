@@ -120,7 +120,7 @@ public class SafBulkService {
 
     /**
      * Only API-key sends consult msg.airtel_numbers (see CLAUDE.md): most channels still send to
-     * Safaricom regardless, and Safaricom's own DeliveryImpossible DLR drives the Airtel fallback. The
+     * Safaricom regardless (a DeliveryImpossible is never re-sent via Airtel by the retry cron). The
      * lookup is one indexed EXISTS and is skipped entirely for non-API sends.
      */
     private boolean isApiSendToAirtelNumber(MsgMessageQueueArc msg) {
